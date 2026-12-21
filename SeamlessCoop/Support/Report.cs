@@ -54,8 +54,12 @@ internal sealed class Report {
     internal int Samples { get; private set; }
     internal int Exceptions { get; private set; }
     internal bool Healthy { get; private set; }
+#if HK_MAC
+    internal static string Home => Path.Combine(Hkmp.Util.MacGamePaths.SaveDirectory, "SeamlessCoop");
+#else
     internal static string Home => Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "SeamlessCoopSteam");
+#endif
 
     internal static void NoLinks(string path) {
         if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path) || path.StartsWith(@"\\", StringComparison.Ordinal))
@@ -81,11 +85,18 @@ internal sealed class Report {
     private void Install(string game, StringBuilder output) {
         if (string.IsNullOrEmpty(game)) { output.AppendLine("game=not-located"); return; }
         NoLinks(game);
-        var managed = Path.Combine(game, @"hollow_knight_Data\Managed");
+#if HK_MAC
+        var managed = Path.Combine(game, "Resources", "Data", "Managed");
         var mods = Path.Combine(managed, "Mods");
-        var receipt = Path.Combine(game, @"SeamlessCoop-Backup\installed.json");
+        var steam = Hkmp.Util.MacGamePaths.SteamLibrary(game);
+        output.AppendLine("steam-library=" + File.Exists(steam));
+        Healthy = MatchesMacInstall(managed);
+#else
+        var managed = Path.Combine(game, "hollow_knight_Data", "Managed");
+        var mods = Path.Combine(managed, "Mods");
+        var receipt = Path.Combine(game, "SeamlessCoop-Backup", "installed.json");
         var unity = Matches(Path.Combine(game, "UnityPlayer.dll"), Unity);
-        var steam = Path.Combine(game, @"hollow_knight_Data\Plugins\x86_64\steam_api64.dll");
+        var steam = Path.Combine(game, "hollow_knight_Data", "Plugins", "x86_64", "steam_api64.dll");
         NoLinks(steam);
         NoLinks(receipt);
         NoLinks(mods);
@@ -100,12 +111,13 @@ internal sealed class Report {
                      @"Mods\SeamlessCoop\HKMP.dll", @"Mods\SeamlessCoop\BouncyCastle.Cryptography.dll" }) {
             var pattern = "\"" + Regex.Escape(name.Replace(@"\", @"\\")) + "\"\\s*:\\s*\"([0-9a-fA-F]{64})\"";
             var hashes = Regex.Matches(plan, pattern);
-            var file = Path.Combine(managed, name);
+            var file = Path.Combine(managed, name.Replace('\\', Path.DirectorySeparatorChar));
             var ok = hashes.Count == 1 && Matches(file, hashes[0].Groups[1].Value);
             output.AppendLine("check " + Path.GetFileName(name) + "=" + (ok ? "match" :
                 !File.Exists(file) ? "missing" : hashes.Count != 1 ? "unknown" : "changed"));
             Healthy &= ok;
         }
+#endif
         if (!Directory.Exists(mods)) return;
         var others = 0;
         var visited = 0;
@@ -138,6 +150,12 @@ internal sealed class Report {
         output.AppendLine("other-libraries=" + others);
     }
 
+#if HK_MAC
+    private static bool MatchesMacInstall(string managed) =>
+        File.Exists(Path.Combine(managed, "Mods", "SeamlessCoop", "HKMP.dll")) &&
+        File.Exists(Path.Combine(managed, "Mods", "SeamlessCoop", "BouncyCastle.Cryptography.dll"));
+#endif
+
     private static string Previous(string profile) {
         var folder = Path.Combine(profile, "Old ModLogs");
         NoLinks(folder);
@@ -152,6 +170,7 @@ internal sealed class Report {
         return capacity;
     }
 
+#if !HK_MAC
     private static string SystemVersion() {
         // OSVersion can report Windows 8 for an unmanifested .NET Framework tool.
         // Read numeric system version fields only, never the registry or machine name.
@@ -164,13 +183,21 @@ internal sealed class Report {
         return "?";
     }
 
+#endif
+
     internal static Report Prepare(string game, string home, string native, LiveStatus live = null) {
         var report = new Report();
         var output = new StringBuilder("Hollow Knight Seamless Co-op / diagnostic v1\n");
         output.AppendLine("platform=" + Environment.OSVersion.Platform +
+#if !HK_MAC
             " win-build=" + SystemVersion() +
-            " x64=" + Environment.Is64BitOperatingSystem + " cpu-threads=" + System.Math.Min(256, Environment.ProcessorCount));
+#endif
+            " 64-bit=" + Environment.Is64BitOperatingSystem + " cpu-threads=" + System.Math.Min(256, Environment.ProcessorCount));
+#if HK_MAC
+        var profile = native;
+#else
         var profile = Path.Combine(home, "Profile");
+#endif
         NoLinks(profile);
         var recent = new LogEvidence();
         var previous = new LogEvidence();

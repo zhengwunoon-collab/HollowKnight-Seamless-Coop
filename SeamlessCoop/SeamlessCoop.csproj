@@ -11,8 +11,12 @@
         <Version>0.5.0-rc.27</Version>
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <AssemblyVersion>0.0.0.0</AssemblyVersion>
-        <TargetFramework Condition="'$(HollowKnightUnity6)' != 'true'">net472</TargetFramework>
-        <TargetFramework Condition="'$(HollowKnightUnity6)' == 'true'">netstandard2.1</TargetFramework>
+        <HollowKnightMac Condition="'$(HollowKnightMac)' == ''">$([MSBuild]::IsOSPlatform('OSX'))</HollowKnightMac>
+        <HollowKnightUnity6 Condition="'$(HollowKnightUnity6)' == '' And '$(HollowKnightMac)' == 'true'">true</HollowKnightUnity6>
+        <DefineConstants Condition="'$(HollowKnightMac)' == 'true'">$(DefineConstants);HK_MAC</DefineConstants>
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+        <TargetFramework Condition="'$(HollowKnightUnity6)' != 'true' Or '$(HollowKnightMac)' == 'true'">net472</TargetFramework>
+        <TargetFramework Condition="'$(HollowKnightUnity6)' == 'true' And '$(HollowKnightMac)' != 'true'">netstandard2.1</TargetFramework>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <!--Shortens and anonymizes paths in debug symbols relative to the project directory. Breakpoints will not work, however.-->
         <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=source</PathMap>
@@ -22,141 +26,157 @@
         <DefineConstants>$(DefineConstants);HK_UNITY6</DefineConstants>
     </PropertyGroup>
 
+    <!-- Use Unity's Mono libraries for Unity 6 APIs while emitting a net472 target. -->
+    <PropertyGroup Condition="'$(HollowKnightMac)' == 'true'">
+        <NoStdLib>true</NoStdLib>
+        <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+        <FrameworkPathOverride>$(References)</FrameworkPathOverride>
+        <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.mac.lock.json</NuGetLockFilePath>
+        <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(HollowKnightMac)' == 'true'">
+        <Reference Include="$(References)/mscorlib.dll;$(References)/netstandard.dll;$(References)/System.dll;$(References)/System.Core.dll;$(References)/System.IO.Compression.dll;$(References)/System.Numerics.dll;$(References)/System.Runtime.Serialization.dll;$(References)/System.Xml.dll">
+            <Private>False</Private>
+        </Reference>
+    </ItemGroup>
+
     <!-- Explicit experimental platform selection; these types moved out of Assembly-CSharp. -->
     <ItemGroup Label="Unity6References" Condition="'$(HollowKnightUnity6)' == 'true'">
         <Reference Include="TeamCherry.TK2D">
-            <HintPath>$(References)\TeamCherry.TK2D.dll</HintPath>
+            <HintPath>$(References)/TeamCherry.TK2D.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="TeamCherry.Localization">
-            <HintPath>$(References)\TeamCherry.Localization.dll</HintPath>
+            <HintPath>$(References)/TeamCherry.Localization.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="TeamCherry.SharedUtils">
-            <HintPath>$(References)\TeamCherry.SharedUtils.dll</HintPath>
+            <HintPath>$(References)/TeamCherry.SharedUtils.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="MMHOOK_TeamCherry.TK2D">
-            <HintPath>$(References)\MMHOOK_TeamCherry.TK2D.dll</HintPath>
+            <HintPath>$(References)/MMHOOK_TeamCherry.TK2D.dll</HintPath>
             <Private>False</Private>
         </Reference>
     </ItemGroup>
 
-    <ItemGroup>
-    </ItemGroup>
+    <Target Name="CheckMacGameReferences" BeforeTargets="ResolveAssemblyReferences" Condition="'$(HollowKnightMac)' == 'true'">
+        <Error Condition="!Exists('$(References)/MMHOOK_Assembly-CSharp.dll') Or !Exists('$(References)/MMHOOK_PlayMaker.dll') Or !Exists('$(References)/MMHOOK_TeamCherry.TK2D.dll') Or !Exists('$(References)/MonoMod.Core.dll')"
+               Text="Expected a Unity 6 Hollow Knight installation with the macOS Modding API in $(References). Set References if Steam uses a different library." />
+    </Target>
 
     <ItemGroup>
-        <EmbeddedResource Include="Ui\Resources\Images\*.png" />
-        <EmbeddedResource Include="Ui\Resources\Images\*.dat" />
-        <EmbeddedResource Include="Resource\entity-registry.json" />
-        <EmbeddedResource Include="Resource\ordinary-spawns.json" />
-        <EmbeddedResource Include="Resource\action-registry.json" />
-        <EmbeddedResource Include="Resource\save-data.json" />
-        <EmbeddedResource Include="Resource\save-data-godseeker.json" />
-        <EmbeddedResource Include="Resource\string-data.json" />
-        <EmbeddedResource Include="Resource\shade-capability-message.json" />
-        <EmbeddedResource Include="Resource\fixed-loot.json" />
-        <EmbeddedResource Include="Resource\loot-capability-message.json" />
-        <EmbeddedResource Include="Resource\key-capability-message.json" />
-        <EmbeddedResource Include="Resource\admission.json" />
-        <EmbeddedResource Include="Resource\campaign-menu.json" />
-        <EmbeddedResource Condition="'$(SeamlessUpdatePin)' != ''" Include="$(SeamlessUpdatePin)" LogicalName="SeamlessCoop.UpdatePin" />
-        <EmbeddedResource Include="Resource\system-messages.json" />
-        <EmbeddedResource Include="Resource\campaign-member-message.json" />
-        <EmbeddedResource Include="Resource\music-data.json" />
+        <EmbeddedResource Include="Ui/Resources/Images/*.png" />
+        <EmbeddedResource Include="Ui/Resources/Images/*.dat" />
+        <EmbeddedResource Include="Resource/entity-registry.json" />
+        <EmbeddedResource Include="Resource/ordinary-spawns.json" />
+        <EmbeddedResource Include="Resource/action-registry.json" />
+        <EmbeddedResource Include="Resource/save-data.json" />
+        <EmbeddedResource Include="Resource/save-data-godseeker.json" />
+        <EmbeddedResource Include="Resource/string-data.json" />
+        <EmbeddedResource Include="Resource/shade-capability-message.json" />
+        <EmbeddedResource Include="Resource/fixed-loot.json" />
+        <EmbeddedResource Include="Resource/loot-capability-message.json" />
+        <EmbeddedResource Include="Resource/key-capability-message.json" />
+        <EmbeddedResource Include="Resource/admission.json" />
+        <EmbeddedResource Include="Resource/campaign-menu.json" />
+        <EmbeddedResource Condition="'$(SeamlessUpdatePin)' != '' And '$(HollowKnightMac)' != 'true'" Include="$(SeamlessUpdatePin)" LogicalName="SeamlessCoop.UpdatePin" />
+        <EmbeddedResource Include="Resource/system-messages.json" />
+        <EmbeddedResource Include="Resource/campaign-member-message.json" />
+        <EmbeddedResource Include="Resource/music-data.json" />
     </ItemGroup>
 
     <ItemGroup>
         <Reference Include="Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\Assembly-CSharp.dll</HintPath>
+            <HintPath>$(References)/Assembly-CSharp.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="MMHOOK_Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\MMHOOK_Assembly-CSharp.dll</HintPath>
+            <HintPath>$(References)/MMHOOK_Assembly-CSharp.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="MMHOOK_PlayMaker">
-            <HintPath>$(References)\MMHOOK_PlayMaker.dll</HintPath>
+            <HintPath>$(References)/MMHOOK_PlayMaker.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="MonoMod.RuntimeDetour">
-            <HintPath>$(References)\MonoMod.RuntimeDetour.dll</HintPath>
+            <HintPath>$(References)/MonoMod.RuntimeDetour.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="MonoMod.Utils">
-            <HintPath>$(References)\MonoMod.Utils.dll</HintPath>
+            <HintPath>$(References)/MonoMod.Utils.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="Mono.Cecil">
-            <HintPath>$(References)\Mono.Cecil.dll</HintPath>
+            <HintPath>$(References)/Mono.Cecil.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="Newtonsoft.Json">
-            <HintPath>$(References)\Newtonsoft.Json.dll</HintPath>
+            <HintPath>$(References)/Newtonsoft.Json.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="PlayMaker, Version=1.6.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\PlayMaker.dll</HintPath>
+            <HintPath>$(References)/PlayMaker.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="com.rlabrecque.steamworks.net">
-            <HintPath>$(References)\com.rlabrecque.steamworks.net.dll</HintPath>
+            <HintPath>$(References)/com.rlabrecque.steamworks.net.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.AnimationModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.AnimationModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.AnimationModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.AudioModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.AudioModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.AudioModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.CoreModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.CoreModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.CoreModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.UnityWebRequestModule">
-            <HintPath>$(References)\UnityEngine.UnityWebRequestModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.UnityWebRequestModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.UnityWebRequestTextureModule">
-            <HintPath>$(References)\UnityEngine.UnityWebRequestTextureModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.UnityWebRequestTextureModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.ImageConversionModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.ImageConversionModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.ImageConversionModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.IMGUIModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.IMGUIModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.IMGUIModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.InputLegacyModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.InputLegacyModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.InputLegacyModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.ParticleSystemModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.ParticleSystemModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.ParticleSystemModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.Physics2DModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.Physics2DModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.Physics2DModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.TextRenderingModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.TextRenderingModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.TextRenderingModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.UI, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.UI.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.UI.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="UnityEngine.UIModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.UIModule.dll</HintPath>
+            <HintPath>$(References)/UnityEngine.UIModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <PackageReference Include="BouncyCastle.Cryptography" Version="2.5.1" />

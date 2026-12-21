@@ -1,8 +1,6 @@
 <Project>
     <PropertyGroup>
-        <!-- Fill in your path to the references, for example: "[steam]\steamapps\common\Hollow Knight\hollow_knight_Data\Managed" -->
-        <References>.\lib</References>
-        <!-- Fill in the output directory of the build, for example: "[steam]\steamapps\common\Hollow Knight\hollow_knight_Data\Managed\Mods\HKMP" -->
-        <OutputDirectory>.\bin\Release\net472</OutputDirectory>
+        <References Condition="'$(References)' == '' And $([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/Steam/steamapps/common/Hollow Knight/hollow_knight.app/Contents/Resources/Data/Managed</References>
+        <References Condition="'$(References)' == ''">./lib</References>
     </PropertyGroup>
 </Project>

@@ -73,11 +73,22 @@ internal sealed class SteamworksPlatform : ISteamPlatform, IPartyPresence, IStea
     }
 
     public static ISteamPlatform TryCreate() {
+#if HK_MAC
+        // Unity resolves the game's "steam_api" import from the Steam native plugin bundle.
+        // Check the game-supplied plugin before probing the existing Steam context below.
+        if (!System.IO.File.Exists(Hkmp.Util.MacGamePaths.SteamLibrary(Hkmp.Util.MacGamePaths.BundleContents)))
+            return null;
+#endif
         if (!SteamAPI.IsSteamRunning() || !SteamUser.BLoggedOn() || SteamUtils.GetAppID().m_AppId != 367520)
             return null;
         var id = SteamUser.GetSteamID();
         if (!id.IsValid()) return null;
         SteamNetworkingUtils.InitRelayNetworkAccess();
+#if HK_MAC
+        // Resolve the messaging interface before exposing lobby actions, without opening a session.
+        var identity = Identity(id.m_SteamID);
+        SteamNetworkingMessages.GetSessionConnectionInfo(ref identity, out _, out _);
+#endif
         return new SteamworksPlatform(id.m_SteamID);
     }
 
