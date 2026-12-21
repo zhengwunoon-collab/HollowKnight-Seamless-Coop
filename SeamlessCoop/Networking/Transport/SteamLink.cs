@@ -41,7 +41,8 @@ internal static class SteamLink {
     internal static ISteamPlatform TryReal() {
         try {
             return CreateReal();
-        } catch (Exception) {
+        } catch (Exception error) {
+            Hkmp.Logging.Logger.Debug($"Steam transport unavailable ({error.GetType().Name}). Direct IP remains available.");
             return null;
         }
     }

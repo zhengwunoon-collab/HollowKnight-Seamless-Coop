@@ -156,7 +156,9 @@ internal static class CampaignFiles {
     // The private Windows installation redirects the platform before its first read.
     // Standard installations continue using the game's original directory.
     private static string ProfileDirectory {
-#if HK_UNITY6
+#if HK_MAC
+        get => MacGamePaths.SaveDirectory;
+#elif HK_UNITY6
         get => Platform.Current.UserDataDirectory;
 #else
         get => Application.persistentDataPath;
@@ -195,6 +197,9 @@ internal static class CampaignFiles {
             var data = DecodeVanilla(bytes);
             main.Post(_ => done(data), null);
         }
+#if HK_MAC
+        Platform.Current.ReadSaveSlot(slot, Preview);
+#else
         if (ProfileDirectory == Application.persistentDataPath) {
             Platform.Current.ReadSaveSlot(slot, Preview);
             return;
@@ -212,6 +217,7 @@ internal static class CampaignFiles {
             }
         }
         Preview(source);
+#endif
     }
 
     internal static SaveGameData DecodeVanilla(byte[] bytes) {
@@ -366,7 +372,7 @@ internal static class CampaignFiles {
     }
 
     internal static void Install() {
-#if HK_UNITY6
+#if HK_UNITY6 && !HK_MAC
         InstallSlotRouting();
 #endif
         On.GameManager.SaveGame_int_Action1 += Save;

@@ -173,7 +173,12 @@ internal sealed class ObservationClient : ClientAddon {
         }
     }
 
-    private static string IndexPath => Path.Combine(Application.dataPath, "Managed", "SeamlessViews.bin");
+#if HK_MAC
+    private static string GameDataDirectory => Directory.GetParent(Hkmp.Util.MacGamePaths.ManagedDirectory).FullName;
+#else
+    private static string GameDataDirectory => Application.dataPath;
+#endif
+    private static string IndexPath => Path.Combine(GameDataDirectory, "Managed", "SeamlessViews.bin");
     private readonly Dictionary<string, (long Offset, int Size)> _index = new();
 
     private BinaryReader Open(string name) {
@@ -251,7 +256,7 @@ internal sealed class ObservationClient : ClientAddon {
         int size = input.ReadInt32(), width = input.ReadInt32(), height = input.ReadInt32();
         if (_atlas.TryGetValue((file, offset), out var existing)) return existing;
         var path = file == -1 ? "resources.assets.resS" : $"sharedassets{file}.assets.resS";
-        using var game = new BinaryReader(File.OpenRead(Path.Combine(Application.dataPath, path)));
+        using var game = new BinaryReader(File.OpenRead(Path.Combine(GameDataDirectory, path)));
         if (width is < 4 or > 4096 || height is < 4 or > 4096 || size != width * height * (format == 4 ? 4 : 1) ||
             format is not (4 or 12 or 25) || offset < 0 || offset > game.BaseStream.Length - size) throw new InvalidDataException();
         game.BaseStream.Position = offset;
@@ -336,7 +341,7 @@ internal sealed class ObservationClient : ClientAddon {
             yield return true;
         }
         using var input = Open(room + ".view") ?? throw new InvalidDataException();
-        using var game = new BinaryReader(File.OpenRead(Path.Combine(Application.dataPath, "resources.assets.resS")));
+        using var game = new BinaryReader(File.OpenRead(Path.Combine(GameDataDirectory, "resources.assets.resS")));
         if (input.ReadUInt32() != 0x4232324d || input.ReadInt64() != game.BaseStream.Length)
             throw new InvalidDataException("Mismatched local art index");
         var count = input.ReadInt32();

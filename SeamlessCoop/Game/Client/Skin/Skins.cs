@@ -1,6 +1,7 @@
 // HKMultiplayerMOD Skins.cs f982e76b (MIT, Yesid Robayo). The canonical
 // package carries only whitelisted atlases. Never send local names or paths.
 using System;
+using Hkmp.Util;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -222,8 +223,12 @@ internal sealed class Skins {
         (data[n] << 24) | (data[n + 1] << 16) | (data[n + 2] << 8) | data[n + 3];
 
     private const long MaxCacheBytes = 256L * 1024 * 1024;
+#if HK_MAC
+    internal static readonly string CacheFolder = Path.Combine(MacGamePaths.SaveDirectory, "SeamlessCoop", "AtlasCache");
+#else
     internal static readonly string CacheFolder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeamlessCoop", "AtlasCache");
+#endif
     private static string CachePath(string hash) => Path.Combine(CacheFolder, hash + ".hksk");
 
     internal static Skins Verified(string hash, byte[] packet) {

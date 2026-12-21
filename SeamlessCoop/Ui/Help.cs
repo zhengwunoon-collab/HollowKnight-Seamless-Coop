@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Hkmp.Networking.Client;
 using Hkmp.Support;
 using UnityEngine;
+using Hkmp.Util;
 using static Hkmp.Ui.UiManager;
 
 namespace Hkmp.Ui;
@@ -26,9 +27,14 @@ internal sealed class Help {
         if (Pending) return;
         _message = null;
         _save = null;
+#if HK_MAC
+        var game = MacGamePaths.BundleContents;
+        var native = MacGamePaths.SaveDirectory;
+#else
         var game = Path.GetDirectoryName(Application.dataPath);
         var native = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            @"AppData\LocalLow\Team Cherry\Hollow Knight");
+            "AppData", "LocalLow", "Team Cherry", "Hollow Knight");
+#endif
         var steam = SessionMenu.Steam;
         var sample = new LiveStatus {
             Version = UpdateClient.Version, Api = Modding.ModHooks.ModVersion,
@@ -89,7 +95,14 @@ internal sealed class Help {
     internal void Open() {
         try {
             var folder = Report.Folder(Report.Home);
+#if HK_MAC
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/open") {
+                Arguments = "\"" + folder.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"",
+                UseShellExecute = false
+            });
+#else
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+#endif
         } catch (Exception) {
             _message = "reportFail";
         }

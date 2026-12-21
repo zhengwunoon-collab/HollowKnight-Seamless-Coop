@@ -570,7 +570,11 @@ internal partial class UiManager : IUiManager {
             }).AddControls(new SingleContentLayout(new AnchoredPosition(
                     new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(0f, -64f))), area => {
                 area.AddMenuButton("BackButton", new MenuButtonConfig {
+#if HK_MAC
+                    Label = global::TeamCherry.Localization.Language.Get("NAV_BACK", "MainMenu"),
+#else
                     Label = Language.Language.Get("NAV_BACK", "MainMenu"),
+#endif
                     CancelAction = Back, SubmitAction = Back, Proceed = true
                 }, out var button);
                 controls.Add(button);
