@@ -1,7 +1,9 @@
 using System.Linq;
+using Hkmp.Game.Client.Save;
 using Hkmp.Networking.Packet.Data;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Game.Client.Entity;
 
@@ -89,7 +91,12 @@ internal sealed partial class BossSpectator {
         var vessel = _singleRoom == BossRoster.VesselRoom;
         var archive = _singleRoom == BossRoster.ArchiveRoom;
         var nest = _singleRoom == BossRoster.MotherRoom;
-        if (_attempt?.Activated == true || host && _principal?.IsTerminal == true &&
+        // A cleared Vessel room can be loaded again after the door's authored
+        // Burst state has gone. The encounter flag survives that reload, so
+        // use it to reopen the exit even though the sleeping actor is not
+        // terminal any more.
+        var cleared = vessel && SaveDataMapping.BattleCleared(SaveDataMapping.VesselClear);
+        if (_attempt?.Activated == true || cleared || host && _principal?.IsTerminal == true &&
             (vessel ? _passage && _passage.ActiveStateName == "Burst" :
                 PlayerData.instance.GetBool(BossRoster.ClearFlag(_singleRoom)) &&
                 (!archive || _starter && _starter.ActiveStateName == "End"))) {
@@ -97,6 +104,7 @@ internal sealed partial class BossSpectator {
             _finished = true;
             OpenTrackedGates();
             if (_passage && _passage.ActiveStateName == "Idle") _passage.SendEvent("IK GATE OPEN");
+            if (cleared) Logger.Info($"[Sealed] Vessel exit reopened from clear flag; host={host}, passage={_passage?.ActiveStateName}");
             return;
         }
 
