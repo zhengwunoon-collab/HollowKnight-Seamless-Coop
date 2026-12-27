@@ -40,6 +40,17 @@ def compile_setup(test, manual=False):
     for lib in ['mscorlib', 'System', 'System.Drawing', 'System.Core', 'System.Web.Extensions', 'System.Windows.Forms']:
         command.append('/reference:' + str(REFS/(lib+'.dll')))
     command.append('/reference:' + str(FILES/'Mono.Cecil.dll'))
+    def identity(description):
+        path = OUT/(description + '.cs')
+        path.write_text('using System.Reflection;\n' +
+                        '[assembly: AssemblyCompany("NOON")]\n' +
+                        '[assembly: AssemblyProduct("Hollow Knight Seamless Co-op")]\n' +
+                        f'[assembly: AssemblyTitle("Hollow Knight Seamless Co-op {description}")]\n' +
+                        f'[assembly: AssemblyInformationalVersion("{VERSION}")]\n' +
+                        f'[assembly: AssemblyFileVersion("{VERSION.replace("-rc.", ".")}")]\n',
+                        encoding='utf-8')
+        return path
+
     if not manual and not test:
         diagnostic = [arg for arg in command if not str(arg).startswith(('/out:', '/resource:', '/reference:'))]
         diagnostic.extend('/reference:' + str(REFS/(name+'.dll')) for name in
@@ -49,7 +60,9 @@ def compile_setup(test, manual=False):
                            '/resource:' + str(ROOT/'SeamlessCoop/Resource/campaign-menu.json') + ',help',
                            ROOT/'tooling/steam_qualification/Collect.cs', HERE/'PlayerLanguage.cs', HERE/'GameFiles.cs',
                            *sorted((ROOT/'SeamlessCoop/Support').glob('*.cs'))])
+        diagnostic.append(identity('Diagnostics'))
         subprocess.run(diagnostic, cwd=ROOT, check=True, env=dict(os.environ, DOTNET_ROOT=str(SDK)))
+    command.append(identity('Setup'))
     command.extend(['/define:INSTALL_TOOL', ROOT/'SeamlessCoop/Support/LastOperation.cs', *sorted(HERE.glob('*.cs'))])
     if test:
         command.extend(['/main:SeamlessCoop.Setup.Check', ROOT/'tests/phase5/Check.cs'])
@@ -57,27 +70,22 @@ def compile_setup(test, manual=False):
 
 
 def view_reader():
-    root = LOCAL / 'asset-inspection'
-    freeze = OUT / 'pack-python'
+    from reader import files
     generator = LOCAL / ('api-pr164/Assembly-CSharp/packages/unityscenerepacker/'
                          '2.4.0/runtimes/win-x64/native/TypeTreeGeneratorAPI.dll')
-    tool = OUT/'tools/PrepareViews.exe'
-    inputs = [generator, HERE/'prepare_views.py', HERE/'package.py']
-    if not tool.is_file() or any(path.stat().st_mtime > tool.stat().st_mtime for path in inputs):
-        env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, [freeze, root])))
-        subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile', '--console',
-                        '--distpath', OUT/'tools', '--workpath', OUT/'freeze', '--specpath', OUT,
-                        '--name', 'PrepareViews', '--collect-data', 'UnityPy', '--add-binary', str(generator) + ';.',
-                        *[arg for name in ['numpy', 'matplotlib', 'tkinter', 'IPython', 'pytest', 'scipy', 'torch',
-                                          'pandas', 'cryptography'] for arg in ['--exclude-module', name]],
-                        HERE/'prepare_views.py'], cwd=ROOT, env=env, check=True)
-    notices = {'Python/LICENSE.txt': (Path(sys.base_prefix)/'LICENSE.txt').read_bytes(),
-               'PyInstaller/COPYING.txt': next(freeze.glob('pyinstaller-*.dist-info/licenses/COPYING.txt')).read_bytes()}
-    for dist in sorted(root.glob('*.dist-info')):
-        for doc in sorted(dist.rglob('*')):
-            if doc.is_file() and doc.name.upper().startswith(('LICENSE', 'NOTICE', 'COPYING')):
-                notices[dist.name[:-10] + '/' + doc.name + '.txt'] = doc.read_bytes()
-    return tool, {'docs/licenses/PrepareViews/' + name: data for name, data in notices.items()}
+    return files(LOCAL/'asset-inspection', generator)
+
+
+def check_offline(entries):
+    # Nexus scans each file. Never include an opaque archive or the independent updater.
+    import io
+    for name, data in entries.items():
+        if (name.lower().endswith(('.zip', '.7z', '.rar', '.tar', '.gz', '.xz', '.nupkg', '.scupdate',
+                                  'seamlessupdate.exe', 'pin.txt', 'policy.json', 'prepareviews.exe'))
+                or zipfile.is_zipfile(io.BytesIO(data))
+                or data.startswith((b'7z\xbc\xaf\x27\x1c', b'Rar!\x1a\x07', b'\x1f\x8b\x08', b'\xfd7zXZ\x00'))
+                or data[257:262] == b'ustar'):
+            raise ValueError('Unexpected nested archive or online component: ' + name)
 
 
 def strip_local_pdb_paths(plan):
@@ -136,8 +144,11 @@ def build():
                      if n.startswith(('Build/', 'Mod/', 'Runtime/'))}
     reader, notices = view_reader()
     common.update(notices)
-    shutil.copyfile(reader, FILES/'Build/PrepareViews.exe')
-    plan['files']['Build/PrepareViews.exe'] = digest(reader.read_bytes())
+    for path, content in sorted(reader.items()):
+        name = 'Build/Reader/' + path
+        (FILES/name).parent.mkdir(parents=True, exist_ok=True)
+        (FILES/name).write_bytes(content)
+        plan['files'][name] = digest(content)
     payload = {n: (FILES/n).read_bytes() for n in plan['files']}
     (OUT/'plan.json').write_text(json.dumps(plan, sort_keys=True), encoding='ascii')
     shutil.copyfile(FILES/'Runtime/Mono.Cecil.dll', FILES/'Mono.Cecil.dll')
@@ -159,14 +170,14 @@ def build():
     for language, guide, checklist in render():
         common[f'Guides/Readme-{language}.txt'] = guide
         checks[f'Qualification/Steam-{language}.txt'] = checklist
-    sources = subprocess.check_output(['git', '-c', 'core.quotePath=false', 'ls-files', '-co', '--exclude-standard',
+    sources = subprocess.check_output(['git', '-c', 'core.quotePath=false', 'ls-files', '-c',
                                        '--', 'SeamlessCoop', 'tooling/player', 'tooling/steam_qualification/Collect.cs',
                                        'tooling/steam_qualification/package.py'], cwd=ROOT).decode().splitlines()
     with zipfile.ZipFile(OUT/'Source.zip', 'w') as src:
         emit(src, 'BUILD.txt', (HERE/'BUILD.txt').read_bytes())
         for name in sorted(sources + ['Directory.Build.props', 'global.json', 'LICENSE', 'THIRD_PARTY.md']):
-            if not (ROOT/name).exists():  # tracked file removed in the worktree
-                continue
+            if not (ROOT/name).exists():
+                raise ValueError('Missing source '+name)
             if any(key in name.lower() for key in ('privatekey', 'private-key', 'secret', 'credentials', 'policy.json', 'pin.txt')):
                 raise ValueError('Non-source material')
             if Path(name).suffix not in ('', '.csproj', '.cs', '.props', '.json', '.png', '.dat', '.md', '.py', '.txt'):
@@ -177,7 +188,11 @@ def build():
                                                for line in content.splitlines()):
                 raise ValueError('Unexpected link or key material')
             emit(src, name, content)
-    common['Source.zip'] = (OUT/'Source.zip').read_bytes()
+    if nexus:
+        with zipfile.ZipFile(OUT/'Source.zip') as src:
+            common.update(('Source/'+name, src.read(name)) for name in src.namelist())
+    else:
+        common['Source.zip'] = (OUT/'Source.zip').read_bytes()
     for mode in (['Setup', 'Manual'] if '--manual' in sys.argv else ['Setup']):
         entries = dict(common)
         entries['Diagnostics.exe'] = (FILES/'Diagnostics.exe').read_bytes()
@@ -195,6 +210,8 @@ def build():
                     entries['Platform/' + name] = data
                 else:
                     entries['SeamlessCoop/' + Path(name).name] = data
+        if nexus:
+            check_offline(entries)
         entries['SHA256SUMS.txt'] = ''.join(f'{digest(entries[k])}  {k}\r\n' for k in sorted(entries)).encode()
         channel = 'Nexus-' if nexus else ''
         path = OUT/f'SeamlessCoop-{channel}{mode}-{VERSION}.zip'

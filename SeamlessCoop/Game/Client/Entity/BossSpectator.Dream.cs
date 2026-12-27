@@ -41,12 +41,15 @@ internal sealed partial class BossSpectator {
                 Find("Battle Scene", "Battle Control"), "CameraLockArea B"),
             BossRoster.Tyrant => (Find("Dream Mage Lord Phase2", "Mage Lord 2"),
                 Find("Dream Mage Lord", "Mage Lord"), "CameraLockArea B"),
-            BossRoster.Kin => (Find("Lost Kin", "IK Control"), Find("Battle Start", "Battle Start"), "CameraLockArea B2"),
+            // The Vessel's Battle Start destroys itself once killedInfectedKnight
+            // is set. The active Lost Kin has its own Rewake Range and IK Control.
+            BossRoster.Kin => (Find("Lost Kin", "IK Control"), null, "CameraLockArea B2"),
             BossRoster.White => (Find("White Defender", "Dung Defender"),
                 Find("Battle Scene", "Battle Scene"), "CameraLockArea (1)"),
             BossRoster.Prince => (Find("Grey Prince", "Control"), Find("Audience", "Battle Control"), "CamLock Battle"),
             _ => (null, null, null)
         };
+        if (scene.name == BossRoster.Kin) trigger = boss;
         if (!boss || !trigger) return;
         var bounds = roots.SelectMany(o => o.GetComponentsInChildren<CameraLockArea>(true))
             .FirstOrDefault(a => a.name == camera &&
@@ -54,6 +57,10 @@ internal sealed partial class BossSpectator {
         if (!bounds) return;
         _content = scene;
         _singleRoom = scene.name;
+        // A Knight can wait on the upper ledge while the sole fighter wipes.
+        // The main scene stays loaded. Retain the authored body and head
+        // before any battle signal so a later lease cannot promote stale AI.
+        if (scene.name == BossRoster.Champion) _rematch = new ArenaRetry(new[] { boss.transform });
         _combat = boss;
         _starter = trigger;
         _openGates = fsms.Where(f => f.FsmName == "BG Control" ||
@@ -66,7 +73,8 @@ internal sealed partial class BossSpectator {
             _ => bounds.GetComponent<BoxCollider2D>()
         };
         _area = new CombatArea(span, _openGates, bounds.transform.position);
-        if (_singleRoom == BossRoster.Tyrant) {
+        if (_singleRoom == BossRoster.Kin) LocateVessel(boss);
+        else if (_singleRoom == BossRoster.Tyrant) {
             _second = boss;
             _window = Find("mage_window", "Break");
             BindLowerFloor(roots);
@@ -92,8 +100,7 @@ internal sealed partial class BossSpectator {
         if (collapsed && host && ActiveAttempt) WakeLowerFloor();
         var started = _singleRoom switch {
             BossRoster.Champion => state is "Start" or "Start 2",
-            BossRoster.Kin => state == "State 1",
-            BossRoster.Tyrant => _wakeZone.OverlapsFootprint(body),
+            BossRoster.Kin or BossRoster.Tyrant => _wakeZone.OverlapsFootprint(body),
             BossRoster.White => state is "Battle Start" or "Dung Start",
             BossRoster.Prince => state == "Zote Start",
             _ => false

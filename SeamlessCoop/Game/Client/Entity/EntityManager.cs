@@ -109,6 +109,8 @@ internal class EntityManager {
         ObservationClient.Instance?.Partners.AttachDialogue();
         IL.HeroController.Update += PartnerTools.FilterSignalLook;
         On.GameManager.PlayerDead += Boss.PlayerDead;
+        On.GameManager.AwardAchievement += Boss.AwardAchievement;
+        On.GameManager.CheckAllAchievements += Boss.CheckAllAchievements;
         On.BossSceneController.EndSceneDelayed += Boss.EndGodhome;
         On.HealthManager.Start += HealthManagerComponent.StartChallenge;
         On.PersistentBoolItem.Start += OnEnemyItemStart;
@@ -157,6 +159,9 @@ internal class EntityManager {
         Shades.Unregister();
         OwnedContacts.Deregister();
         On.GameManager.PlayerDead -= Boss.PlayerDead;
+        On.GameManager.AwardAchievement -= Boss.AwardAchievement;
+        On.GameManager.CheckAllAchievements -= Boss.CheckAllAchievements;
+        Boss.ForgetDefeats();
         On.BossSceneController.EndSceneDelayed -= Boss.EndGodhome;
         On.HealthManager.Start -= HealthManagerComponent.StartChallenge;
         On.PersistentBoolItem.Start -= OnEnemyItemStart;
@@ -753,6 +758,7 @@ internal class EntityManager {
         IsSceneHost = true;
         // Wave groups must be live before PlayMaker restores their children. A group
         // activated afterwards would put an already fighting mage back to sleep.
+        Boss.PreparePromotion(_entities, _targets);
         var trial = Boss.TrialController;
         // Restored FSMs can synchronously register projectiles. EntityProcessor
         // already initializes those as hosts. Only promote the incoming replicas.
@@ -767,6 +773,7 @@ internal class EntityManager {
             if (entity.SpawnOwner != null) entity.RestoreSpawnOwner();
         }
         Boss.PromoteOrdeal(replicas);
+        Boss.ResumeRadianceRise();
         _targets.QueuePromotedSensors();
         Logger.Info($"[Seamless Phase1] scene={UnityEngine.SceneManagement.SceneManager.GetActiveScene().name}; " +
                     $"role=promoted; registeredEntities={_entities.Count}");
@@ -1058,7 +1065,7 @@ internal class EntityManager {
     public void DiscardPendingUpdates() => _receivedUpdates.Clear();
 
     /// <summary>Apply queued updates as their entities become available.</summary>
-    private void CheckReceivedUpdates() {
+    internal void CheckReceivedUpdates() {
         if (!IsSceneHostDetermined) {
             return;
         }

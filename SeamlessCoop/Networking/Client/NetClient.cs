@@ -179,6 +179,9 @@ internal class NetClient : INetClient {
                 _dtlsClient = transport;
                 transport.DataReceivedEvent += OnReceiveData;
                 UpdateManager.DtlsTransport = transport.DtlsTransport;
+                // A large login response may itself be segmented. Wait for the
+                // explicit echo before sending any indexed updates in return.
+                UpdateManager.Segments = new UdpSegments();
                 BeginLogin();
             });
         }).Start();
@@ -241,7 +244,7 @@ internal class NetClient : INetClient {
             return;
         }
         
-        var packets = PacketManager.HandleReceivedData(buffer, length, ref _leftoverData);
+        var packets = PacketManager.HandleReceivedData(buffer, length, ref _leftoverData, UpdateManager.Segments);
         
         foreach (var packet in packets) {
             // Create a ClientUpdatePacket from the raw packet instance,
@@ -292,6 +295,11 @@ internal class NetClient : INetClient {
             // De-register the "connect failed" and register the actual timeout handler if we time out
             UpdateManager.TimeoutEvent -= OnConnectTimedOut;
             UpdateManager.TimeoutEvent += OnUpdateTimedOut;
+            if (UpdateManager.Segments is { } parts) {
+                if (serverInfo.FullSynchronisation && serverInfo.CurrentSave.SaveData.Remove(UdpSegments.Offer, out var echo) &&
+                    echo is [1]) parts.Enabled = true;
+                else UpdateManager.Segments = null;
+            }
             if (serverInfo.FullSynchronisation) UpdateManager.UseSessionTimeout();
 
             // Invoke callback if it exists on the main thread of Unity
@@ -339,10 +347,16 @@ internal class NetClient : INetClient {
     /// Callback method for when the client times out while connected.
     /// </summary>
     private void OnUpdateTimedOut() {
+        UpdateManager.TraceSession("timeout-pending");
         var generation = _generation;
         ThreadUtil.RunActionOnMainThread(() => {
             // A valid update can arrive while this callback waits for the Unity main thread.
-            if (generation != _generation || !IsConnected || !UpdateManager.IsTimedOut) return;
+            if (generation != _generation || !IsConnected) return;
+            if (!UpdateManager.IsTimedOut) {
+                UpdateManager.TraceSession("timeout-cleared");
+                return;
+            }
+            UpdateManager.TraceSession("timed-out");
             TimeoutEvent?.Invoke();
         });
     }

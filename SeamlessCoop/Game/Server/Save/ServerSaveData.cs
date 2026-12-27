@@ -274,6 +274,16 @@ internal partial class ServerSaveData {
     internal static void RestoreWorld(Dictionary<ushort, byte[]> world, System.Func<string, bool> earned) {
         var map = SaveDataMapping.Instance;
         var fields = map.PlayerDataIndices;
+        // Player Data? and Hit write two receipts for one operation. Never
+        // infer a switch from a defeated boss or a neighbouring lever.
+        foreach (var (key, field) in SaveDataMapping.SwitchFlags) {
+            var lever = map.PersistentBoolIndices[key];
+            var flag = fields[field];
+            if (!IsSet(world, lever) && !IsSet(world, flag)) continue;
+            world[lever] = [1];
+            world[flag] = [1];
+        }
+
         // The machine destroys its RestBench in Init unless Activated is
         // already set. Older campaigns may have only the paid PlayerData flag.
         foreach (var bench in NailEconomy.Benches) {

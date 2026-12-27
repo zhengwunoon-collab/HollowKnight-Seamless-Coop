@@ -64,7 +64,7 @@ internal partial class UiManager {
                 var pending = !Steam.Cancelled;
                 Steam.Dispose();
                 Steam = null;
-                if (pending) ReturnFromSteam("steamFailed");
+                if (pending) ReturnFromSteam(_reviewInvite ? "steamFailed" : "steamHostFailed");
                 return;
             }
             Steam.Update();
@@ -115,7 +115,7 @@ internal partial class UiManager {
             if (port < 0 || port > 65535) { ReturnFromSteam("noPort"); return; }
             Pending(() => Steam.Host(friends, ok => {
                 if (ok) OpenCampaignMenu(username, port);
-                else ReturnFromSteam("steamFailed");
+                else ReturnFromSteam("steamHostFailed");
             }));
         }
 

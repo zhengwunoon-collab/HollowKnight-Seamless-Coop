@@ -5,8 +5,8 @@ Steam on Windows · Setup package
 1. Close the game and any mod managers. Wait until Steam Cloud is up to date. If it reports a conflict, keep both versions and stop. Keep your usual Windows account, saves and Cloud setting.
 2. Check the source and archive hash. Extract everything to a local folder outside the game. Do not run from inside the archive. Requires 64-bit Windows and .NET Framework 4.7.2 or newer.
 3. Open Setup.exe in the standard package and choose your language. Check the detected folder. If needed, click Browse and select the Hollow Knight folder shown by Steam under Manage → Browse local files.
-4. Click Install. If Setup already manages this installation, choose Update in the same folder. Wait for the local scenery index to finish. This can take a few minutes. No game art is downloaded or shared.
-On GitHub rc.29, update from the title screen. For a Mono.Cecil.dll conflict or the latest standalone tools, download the full Setup ZIP. Review the list before approving backup and replacement.
+4. Click Install. If Setup already manages this installation, choose Update in the same folder. The initial spectator index takes a few minutes. Updates reuse a valid index. Setup uses Build/Reader locally. You do not need to install Python.
+To repair missing mod files, extract the full kit again and click Update in the original folder. Review any dependency list before approving backup and replacement.
 5. Click Play in Steam. Look for @VERSION at the top left of the title screen. No commands or launch options are needed.
 
 Updating from rc.24
@@ -64,4 +64,4 @@ Manual package only
 Extract the whole archive outside the game. Open Platform\Setup.exe and click Prepare. Then copy only the adjacent SeamlessCoop folder into hollow_knight_Data\Managed\Mods, creating Mods if necessary. Check for Mods\SeamlessCoop\HKMP.dll before pressing Play in Steam. Do not import the entire archive into a mod manager. The manual package also needs the isolated API. Dropping DLLs onto a generic API will not provide isolation. Use Platform\Setup.exe to update or uninstall. If interrupted, keep the backup and working files and do not launch the game.
 
 Licenses and development
-Keep LICENSE, THIRD_PARTY.md, docs/licenses, tooling/repacker and Source.zip. HKMP and SSMP use LGPL 2.1 or later. Adaptations from HKMultiplayerMOD retain MIT credit. Setup generates patched assemblies locally using your Steam files. No game binaries are included. Build notes are in Source.zip.
+Keep LICENSE, THIRD_PARTY.md, docs/licenses, tooling/repacker and the included source (Source.zip on GitHub or the Source folder on Nexus). HKMP and SSMP use LGPL 2.1 or later. Adaptations from HKMultiplayerMOD retain MIT credit. Setup generates patched assemblies locally using your Steam files. No game binaries are included. See BUILD.txt in the source.

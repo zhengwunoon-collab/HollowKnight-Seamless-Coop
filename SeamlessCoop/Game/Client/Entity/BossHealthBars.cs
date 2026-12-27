@@ -22,15 +22,20 @@ internal sealed class BossHealthBars {
     internal void Track(Entity entity) {
         if (!Enabled) return;
         var health = entity.Object.Host.GetComponent<HealthManager>();
-        _bars.Add(new Bar { Entity = entity, Host = health, Replica = entity.Object.Client.GetComponent<HealthManager>(), Maximum = health.hp });
+        var bar = new Bar { Entity = entity, Host = health, Replica = entity.Object.Client.GetComponent<HealthManager>(), Maximum = health.hp };
+        // While exposed the head supersedes its temporarily refilling shell.
+        if (entity.Type == EntityType.FalseKnightHead) _bars.Insert(0, bar);
+        else _bars.Add(bar);
     }
 
-    internal void Update(bool host, bool admitted) {
-        int visible = 0;
+    internal void Update(bool host, bool admitted, bool showingSpectatorControls) {
+        bool visible = false;
         foreach (var bar in _bars) {
             var hp = host ? bar.Host : bar.Replica;
             var camera = GameCameras.instance ? GameCameras.instance.mainCamera : null;
-            bool show = admitted && hp && hp.gameObject.activeInHierarchy && !hp.isDead && hp.hp > 0 &&
+            // A phase change can leave two active objects in the same frame.
+            bool show = admitted && !visible && bar.Entity.Health?.IsTerminal != true &&
+                hp && hp.gameObject.activeInHierarchy && !hp.isDead && hp.hp > 0 &&
                 camera && !global::GameManager.instance.isPaused && global::GameManager.instance.gameState == GlobalEnums.GameState.PLAYING;
             if (show) {
                 var viewport = camera.WorldToViewportPoint(hp.transform.position);
@@ -44,7 +49,9 @@ internal sealed class BossHealthBars {
                         new Vector2(900f, 22f), new Color(0.78f, 0.1f, 0.1f), out bar.Root);
                     bar.Root.anchorMin = bar.Root.anchorMax = new Vector2(0.5f, 0f);
                 }
-                bar.Root.anchoredPosition = new Vector2(0, 90 + visible++ * 32);
+                visible = true;
+                // Leave the lower band for the spectator name and key bindings.
+                bar.Root.anchoredPosition = new Vector2(0, showingSpectatorControls ? 180 : 90);
                 if (scaled == 0) bar.Maximum = Mathf.Max(bar.Maximum, hp.hp);
                 SetFill(bar.Fill, (float)hp.hp / bar.Maximum);
             }

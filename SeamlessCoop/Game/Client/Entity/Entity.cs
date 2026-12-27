@@ -61,7 +61,8 @@ internal class Entity {
     internal string[] BossDecisions { get; }
     private bool NegotiatedBossPart => _netClient.UpdateManager.BossParticipants &&
         Type is EntityType.FalseKnight or EntityType.FalseKnightHead;
-    private bool RestoreNativeActions => Type is EntityType.XeroNail or EntityType.GalienScythe or EntityType.GalienMiniScythe ||
+    private bool RestoreNativeActions => Type is EntityType.XeroNail or EntityType.GalienScythe or EntityType.GalienMiniScythe or
+        EntityType.RadiancePlatform ||
         BossDecisions != null || OrdinaryTarget || NegotiatedBossPart || Type == EntityType.Durandoo ||
         // Wave emitters also need their native Init 2 child lookup and
         // pending entry motion when the previous simulator leaves.
@@ -703,7 +704,8 @@ internal class Entity {
                 _netClient,
                 Id,
                 Object,
-                meshRenderer
+                meshRenderer,
+                child
             );
             
             addedComponentsString += " MeshRenderer";
@@ -1521,6 +1523,13 @@ internal class Entity {
             // runs the original Init, including GetParent before SetParent.
             if (_swordOwner && !clientActive && string.IsNullOrEmpty(_fsmSnapshots[fsmIndex].CurrentState)) continue;
             EntityInitializer.InitializeFsm(fsm, ordinaryEnemy, _swordOwner);
+            if (Type == EntityType.RadiancePlatform && fsm.FsmName == TargetFsm) {
+                // radiant_plat.Init hides the original again. Appear 2 and
+                // Disappear need different collision and visibility bits.
+                Object.Host.GetComponent<MeshRenderer>().enabled = Object.Client.GetComponent<MeshRenderer>().enabled;
+                Object.Host.transform.Find("Colliders").gameObject.SetActive(
+                    Object.Client.transform.Find("Colliders").gameObject.activeSelf);
+            }
             if (RestoreNativeActions) EntityInitializer.FillStartLookups(fsm);
             // FsmStateSync.EnemyWeapons (HKMultiplayerMOD, MIT). The
             // sibling scythe's later Anim uses its owner's sound position.

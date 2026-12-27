@@ -63,7 +63,7 @@ internal class NetServer : INetServer {
 
     private void OnSteamDeparture(SteamEncryptedTransportClient peer) {
         foreach (var client in _clientsById.Values) {
-            if (client.Steam == peer) HandleClientTimeout(client);
+            if (client.Steam == peer) HandleClientTimeout(client, true);
         }
     }
 
@@ -209,12 +209,6 @@ internal class NetServer : INetServer {
                 var dtlsServerClient = receivedData.DtlsServerClient;
                 if (dtlsServerClient.ReceiveLoopTokenSource.IsCancellationRequested) continue;
 
-                var packets = PacketManager.HandleReceivedData(
-                    receivedData.Buffer,
-                    receivedData.NumReceived,
-                    ref dtlsServerClient.LeftoverData
-                );
-
                 var endPoint = dtlsServerClient.EndPoint;
 
                 if (!_clientsByEndPoint.TryGetValue(endPoint, out var client)) {
@@ -238,6 +232,8 @@ internal class NetServer : INetServer {
                     client = CreateNewClient(dtlsServerClient);
                 }
 
+                var packets = PacketManager.HandleReceivedData(receivedData.Buffer, receivedData.NumReceived,
+                    ref dtlsServerClient.LeftoverData, client.UpdateManager.Segments);
                 HandleClientPackets(client, packets);
             }
         }
@@ -274,11 +270,12 @@ internal class NetServer : INetServer {
     /// to the client.
     /// </summary>
     /// <param name="client">The client that timed out.</param>
-    private void HandleClientTimeout(NetServerClient client) {
+    private void HandleClientTimeout(NetServerClient client, bool departed = false) {
         var id = client.Id;
 
         // Only execute the client timeout callback if the client is registered and thus has an ID
         if (client.IsRegistered) {
+            client.UpdateManager.TraceSession(departed ? "steam-departure" : "peer-timeout", id);
             ClientTimeoutEvent?.Invoke(id);
         }
 
@@ -286,7 +283,7 @@ internal class NetServer : INetServer {
         ReleasePeer(client);
         _clientsById.TryRemove(id, out _);
 
-        Logger.Info($"Client {id} timed out");
+        Logger.Info(departed ? $"Steam peer {id} left" : $"Client {id} timed out");
     }
 
     /// <summary>
@@ -328,6 +325,9 @@ internal class NetServer : INetServer {
                     client.ConnectionManager.ShadeOffered |= serverUpdatePacket.ShadeCapability;
                     if (packetData.TryGetValue(ServerUpdatePacketId.SaveUpdate, out var offer) &&
                         offer is PacketDataCollection<SaveUpdate> values) {
+                        if (values.DataInstances.Find(item => item is SaveUpdate { SaveDataIndex: PeerRelease.Index })
+                            is SaveUpdate version)
+                            client.ConnectionManager.ProductVersion ??= PeerRelease.Read(version.Value);
                         client.ConnectionManager.GiftsOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == GeoGift.Index && entry.Value is [1]);
                         client.ConnectionManager.EssenceOffered |= values.DataInstances.Exists(item =>
@@ -340,6 +340,8 @@ internal class NetServer : INetServer {
                             item is SaveUpdate entry && entry.SaveDataIndex == SaveUpdate.MixedQuests && entry.Value is [1]);
                         client.ConnectionManager.ChallengesOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == GodhomeDoor.Index && entry.Value is [1]);
+                        client.SegmentsOffered |= client.Steam == null && values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == UdpSegments.Offer && entry.Value is [1]);
                         client.ConnectionManager.RoomViewOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == RoomFrame.Index && entry.Value is [1]);
                         client.ConnectionManager.MatchOffered |= values.DataInstances.Exists(item =>
@@ -394,6 +396,11 @@ internal class NetServer : INetServer {
 
         if (serverInfo.ConnectionResult == ServerConnectionResult.Accepted) {
             client.IsRegistered = true;
+            if (serverInfo.FullSynchronisation && client.SegmentsOffered) {
+                serverInfo.CurrentSave.SaveData[UdpSegments.Offer] = [1];
+                client.UpdateManager.Segments = new UdpSegments { Enabled = true };
+            }
+            client.UpdateManager.TraceSession("admit", clientId);
             if (serverInfo.FullSynchronisation) client.UpdateManager.UseSessionTimeout();
             client.ConnectionManager.StopAcceptingConnection();
         } else {

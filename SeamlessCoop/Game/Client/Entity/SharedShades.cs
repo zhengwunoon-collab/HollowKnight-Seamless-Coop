@@ -23,7 +23,8 @@ internal sealed class SharedShades {
     private readonly EntityManager _entities;
     private readonly Dictionary<ushort, Entity> _actors = new();
     private uint _revision, _generation, _sequence;
-    private bool _ready;
+    private bool _ready, _birthDue;
+    private ShadeRoster _deferred;
     private Entity _own;
     private readonly HashSet<Entity> _nearby = new();
 
@@ -80,7 +81,7 @@ internal sealed class SharedShades {
         _recovery = null;
         _summoner = null;
         _pendingGeneration = 0;
-        _ready = false;
+        _ready = _birthDue = false;
     }
 
     // Start immediately unparents its private Shade. Limit the native scene-marker
@@ -113,9 +114,10 @@ internal sealed class SharedShades {
 
     private IEnumerator AfterShadeMarker() {
         // Both native death prefabs reach Check MP after the final scene/marker override.
-        // Let MP selection and the rest of this native action batch finish.
+        // Keep the death across a delayed first roster, even after an earlier generation.
+        _birthDue = true;
         yield return null;
-        if (_net.IsConnected && _ready) Birth();
+        if (_net.IsConnected && _ready && _birthDue) Birth();
     }
 
     internal static bool IsSharedPayout(Actions.CreateObject action) =>
@@ -145,7 +147,9 @@ internal sealed class SharedShades {
     }
 
     private void DeathEffect(On.HutongGames.PlayMaker.Actions.CreateObject.orig_OnEnter orig, Actions.CreateObject action) {
-        if (Ritual(action, "Spawn") && action.gameObject.Value == global::GameManager.instance.sm.hollowShadeObject) {
+        // Jiji's Spawn has exactly one CreateObject. The ritual must not create
+        // a second private payout if the scene prefab is temporarily unavailable.
+        if (Ritual(action, "Spawn") && action.Fsm.GameObject.name == "Jiji NPC") {
             RitualEdge(ShadeChangeKind.Reveal);
             action.Finish();
             return;
@@ -158,7 +162,14 @@ internal sealed class SharedShades {
         orig(action);
     }
 
-    internal void LeaveRoom() { _own = null; _nearby.Clear(); _actors.Clear(); _summoner = null; _ready = false; }
+    internal void LeaveRoom() {
+        _own = null;
+        _nearby.Clear();
+        _actors.Clear();
+        _summoner = null;
+        _deferred = null;
+        _ready = false;
+    }
 
     internal void Apply(ShadeRoster roster) {
         if (!_net.ShadeRecovery || roster.Revision <= _revision) return;
@@ -169,7 +180,7 @@ internal sealed class SharedShades {
         if (!_ready) { _wallet = pd.geo; Purchase.Observe(); }
         _ready = true;
         // Legacy personal saves have the vanilla entitlement but no recorded generation.
-        if (_generation == 0 && pd.soulLimited && !string.IsNullOrEmpty(pd.shadeScene) && pd.shadeScene != "None") Birth();
+        if (_birthDue || _generation == 0) Birth();
         foreach (var old in _actors.Keys.Where(id => roster.Actors.All(a => a.Id != id)).ToArray()) {
             var actor = _actors[old];
             _actors.Remove(old);
@@ -180,14 +191,30 @@ internal sealed class SharedShades {
             if (actor.Object.Client) actor.Object.Client.SetActive(false);
             _entities.RetireShade(actor);
         }
-        _own = null;
-        foreach (var actor in roster.Actors) {
-            if (!_actors.ContainsKey(actor.Id)) Spawn(actor);
-            if (actor.Owner == roster.Owner && actor.Generation == _generation) _actors.TryGetValue(actor.Id, out _own);
-        }
+        Materialize(roster);
         if (roster.Pending && roster.OwnerGeneration == _generation && _pendingGeneration != _generation) {
             _pendingGeneration = _generation;
             _recovery = MonoBehaviourUtil.Instance.StartCoroutine(Recover(_generation));
+        }
+    }
+
+    // Adapted from HKMultiplayerMOD ShadeSync.Update (09e8ae3, MIT). A roster
+    // supersedes its predecessor immediately, even if the native scene is not
+    // ready to create its actors. Never replay the personal or retirement edges.
+    private void Materialize(ShadeRoster roster) {
+        _own = null;
+        _deferred = null;
+        foreach (var actor in roster.Actors) {
+            if (!_actors.TryGetValue(actor.Id, out var entity)) {
+                var gm = global::GameManager.instance;
+                if (!_entities.IsSceneHostDetermined || !gm || !gm.sm || !gm.sm.hollowShadeObject ||
+                    gm.sm.gameObject.scene.name != actor.Appearance.Scene) {
+                    _deferred = roster;
+                    continue;
+                }
+                entity = Spawn(actor, gm.sm.hollowShadeObject);
+            }
+            if (actor.Owner == roster.Owner && actor.Generation == _generation) _own = entity;
         }
     }
 
@@ -261,14 +288,24 @@ internal sealed class SharedShades {
     }
 
     private void Birth() {
+        _birthDue = false;
         var pd = PlayerData.instance;
-        if (pd.shadeScene == "None" || string.IsNullOrEmpty(pd.shadeScene)) return;
+        if (!pd.soulLimited || pd.shadeScene == "None" || string.IsNullOrEmpty(pd.shadeScene)) return;
         _generation = checked(_generation + 1);
         Send(ShadeChangeKind.Birth, new ShadeAppearance { Scene = pd.shadeScene, MapZone = pd.shadeMapZone ?? "",
             X = pd.shadePositionX, Y = pd.shadePositionY, Stats = ShadeAppearance.StatNames.Select(pd.GetInt).ToArray() });
     }
 
     private void Update() {
+        if (_deferred is { } roster) {
+            if (roster.Room != _net.UpdateManager.Room) {
+                _deferred = null;
+            } else {
+                var count = _actors.Count;
+                Materialize(roster);
+                if (_actors.Count > count) _entities.CheckReceivedUpdates();
+            }
+        }
         _wallet += Gifts.Update(_ready && _pendingGeneration == 0);
         if (_ready) Loot.RestoreRoom();
         if (_ready && _pendingGeneration == 0 && HeroController.instance && !HeroController.instance.cState.dead &&
@@ -276,9 +313,7 @@ internal sealed class SharedShades {
     }
 
     // Adapted from HKMultiplayerMOD ShadeSync.Spawn, KillOwnShade and Disarm (MIT).
-    private void Spawn(ShadeActor actor) {
-        var prefab = global::GameManager.instance.sm.hollowShadeObject;
-        if (!prefab) return;
+    private Entity Spawn(ShadeActor actor, GameObject prefab) {
         var holder = new GameObject();
         holder.SetActive(false);
         var shade = Object.Instantiate(prefab, holder.transform);
@@ -291,7 +326,12 @@ internal sealed class SharedShades {
         var inherit = _entities.InheritShade(actor.Id);
         var processor = new EntityProcessor { GameObject = shade, SpawnedId = actor.Id, LateLoad = true,
             IsSceneHost = _entities.IsSceneHost && !inherit, IsSceneHostDetermined = _entities.IsSceneHostDetermined }.Process();
-        if (!processor.Success) { Object.Destroy(shade); return; }
+        if (!processor.Success) {
+            shade.SetActive(false);
+            Object.Destroy(shade);
+            Logger.Warn($"[T29] could not register actor={actor.Id} generation={actor.Generation}");
+            return null;
+        }
         var entity = processor.Entities[0];
         foreach (var body in new[] { entity.Object.Host, entity.Object.Client }) {
             var binding = body.GetComponent<ShadeBinding>();
@@ -307,6 +347,7 @@ internal sealed class SharedShades {
         _actors.Add(actor.Id, entity);
         if (inherit) _entities.PromoteShade(entity);
         Logger.Info($"[T29] materialized owner={actor.Owner:N} generation={actor.Generation} actor={actor.Id}");
+        return entity;
     }
 
     private IEnumerator Recover(uint generation) {
@@ -315,6 +356,7 @@ internal sealed class SharedShades {
         // A teammate can defeat the old Shade while Yes/No is open. Regain
         // Control precedes the state that can hear HOLLOW SHADE KILLED.
         while (generation == _generation && (!SaveManager.CanSettleReward() || !global::GameManager.instance.sm ||
+            !global::GameManager.instance.sm.hollowShadeObject ||
             !HeroController.instance.acceptingInput || _summoner && _summoner.isActiveAndEnabled &&
             _summoner.ActiveStateName is not ("Retreated" or "Idle"))) yield return null;
         var pd = PlayerData.instance;

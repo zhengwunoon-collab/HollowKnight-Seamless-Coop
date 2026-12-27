@@ -54,6 +54,7 @@ internal sealed class Report {
     internal int Samples { get; private set; }
     internal int Exceptions { get; private set; }
     internal bool Healthy { get; private set; }
+    internal bool RepairViews { get; private set; }
     internal static string Home => Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "SeamlessCoopSteam");
 
@@ -76,6 +77,20 @@ internal sealed class Report {
         using var sha = SHA256.Create();
         return string.Equals(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""), hash,
             StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string CheckViews(string managed) {
+        var path = Path.Combine(managed, ViewIndex.FileName);
+        NoLinks(path);
+        if (!File.Exists(path)) return "missing";
+        using var file = new BinaryReader(File.OpenRead(path));
+        if (file.BaseStream.Length == 0 || file.BaseStream.Length == 8 && file.ReadUInt64() is 0x3132324d or 0x3232324d)
+            return "empty";
+        try {
+            return ViewIndex.Read(file).Keys.Any(k => k.EndsWith(".view", StringComparison.Ordinal)) ? "indexed" : "empty";
+        } catch (Exception e) when (e is InvalidDataException or EndOfStreamException) {
+            return "invalid";
+        }
     }
 
     private void Install(string game, StringBuilder output) {
@@ -105,6 +120,12 @@ internal sealed class Report {
             output.AppendLine("check " + Path.GetFileName(name) + "=" + (ok ? "match" :
                 !File.Exists(file) ? "missing" : hashes.Count != 1 ? "unknown" : "changed"));
             Healthy &= ok;
+        }
+        if (plan.Length > 0 && !pending) {
+            var views = CheckViews(managed);
+            output.AppendLine("check " + ViewIndex.FileName + "=" + views);
+            RepairViews = views != "indexed";
+            Healthy &= !RepairViews;
         }
         if (!Directory.Exists(mods)) return;
         var others = 0;

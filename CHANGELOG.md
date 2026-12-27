@@ -4,6 +4,22 @@
 
 These are public Windows builds. Everyone in a session should use the same version. Dates use UTC.
 
+## [v0.5.0-rc.35](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.35) · 2026-12-27 · Public beta
+
+Back up each co-op profile and update the whole group. GitHub rc.30 supports updating directly from the title screen.
+
+- Fixed a case where a Shade did not appear because the room received its record before the native prefab was ready. Recovery requires an existing personal Shade record.
+- Improved platforms, void rise and climb checkpoints when control of Radiance or Absolute Radiance changes hands. Living players returning during the climb can use an established checkpoint.
+- Fixed a server listener that could remain active when closing a room during connection. Improved catch-up in rooms with a long history of spawned enemies and objects. Update the whole party for best results.
+- Idle title-screen checks retry after 15 and 60 seconds on network failure. Verified notices can be cached for up to 72 hours per channel. Mixed-version parties can also see reminders. An older host receives a room-wide chat message in the sender’s language. Turning off automatic checks stops you sending these reminders. Notifications do not install updates. The fallback page carries signed version information only.
+- Improved late entry and post-fight dialogue for Hornet Sentinel. After a Failed Champion wipe, players outside the arena can take over a fresh attempt. Addressed missing Dream Boss bars, overlapping spectator prompts and revival position drift.
+- Fixed pursuit and firing targets diverging in some ranged enemies, firing after a target disappears and some hidden contact hazards in Soul Sanctum.
+- Improved Broken Vessel exits, Dung Defender pump and cross-room switch propagation, vine platforms and achievement eligibility for participants. Recovery relies on an existing defeat or switch record. A teammate’s progress alone cannot restore personal rewards.
+- On direct connections between supporting builds, out-of-order room data can be reassembled to reduce enemy loading delays. Local diagnostics now record Shade Cloak acquisition, timeouts, departures and reconnection events. Reports are never uploaded automatically.
+- Fixed some cross-room spectator textures. Setup checks local scene data and diagnostics detect empty or missing indexes. Installation checks guard against replacing the wrong version when files are missing. Connection messages distinguish mod, game, add-on and room code problems.
+
+We still need reports on peers disconnecting during Shade Cloak acquisition, instant death on Failed Champion re-entry, invisible Mistakes and actual Steam achievement unlocks. After a disconnect, have each player save a report with Diagnostics.exe. Note the time, who took Shade Cloak, who disconnected first and how you connected. Keep raw logs, saves and room codes private.
+
 ## [v0.5.0-rc.30](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.30) · 2026-12-22 · Public beta
 
 Back up your co-op profiles and update together. On GitHub rc.29, update from the title screen.

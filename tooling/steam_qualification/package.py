@@ -14,7 +14,7 @@ API = LOCAL / 'api-pr164'
 BIN = API / 'Assembly-CSharp/bin/Release/net472'
 PACKAGES = API / 'Assembly-CSharp/packages'
 KIT = OUT / 'Kit'
-MOD = 'SeamlessCoop/bin/Release/netstandard2.1/HKMP.dll'
+MOD = 'HKMP/bin/Release/netstandard2.1/HKMP.dll'
 BC = 'HKMPServer/bin/Release/net8.0/BouncyCastle.Cryptography.dll'
 
 
@@ -103,7 +103,7 @@ def main():
             copy(path, path.name)
     with zipfile.ZipFile(KIT/'Source.zip', 'w') as src:
         paths = subprocess.check_output(['git', '-c', 'core.quotePath=false', 'ls-files',
-                                         '-co', '--exclude-standard', '--', 'SeamlessCoop'], cwd=ROOT).decode().splitlines()
+                                         '-co', '--exclude-standard', '--', 'HKMP'], cwd=ROOT).decode().splitlines()
         for name in sorted(paths + ['Directory.Build.props', 'global.json', 'LICENSE', 'THIRD_PARTY.md']):
             if Path(name).suffix not in ('', '.csproj', '.cs', '.props', '.json', '.png', '.dat', '.md'):
                 raise ValueError(name)

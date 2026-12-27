@@ -26,6 +26,10 @@ internal static class SystemText {
     internal static string Wire(string key, params object[] args) =>
         string.Format(CultureInfo.InvariantCulture, Templates[key][0], args);
 
+    internal static bool RequiresUpdate(string message) =>
+        message != null && Legacy.TryGetValue(message, out var key) &&
+        key is "key-capability" or "loot-capability" or "shade-capability";
+
     internal static string Display(string text, int language) {
         if (string.IsNullOrEmpty(text) || text[0] == '[') return text;
         if (Legacy.TryGetValue(text, out var key)) return Pick(Templates["legacy." + key], language);

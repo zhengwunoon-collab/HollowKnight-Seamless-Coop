@@ -12,6 +12,7 @@ internal abstract class UdpDatagramTransport : DatagramTransport {
 
     private readonly Queue<ArraySegment<byte>> _received = new();
     private bool _closed;
+    private bool _handshakeCancelled;
 
     public void Enqueue(byte[] buffer, int length) {
         lock (_received) {
@@ -24,6 +25,9 @@ internal abstract class UdpDatagramTransport : DatagramTransport {
     public int Receive(byte[] buf, int off, int len, int waitMillis) {
         lock (_received) {
             if (!_closed && _received.Count == 0) Monitor.Wait(_received, waitMillis);
+            // DTLS retries -1 as a timeout. Only a cancelled, still pending handshake
+            // needs a terminal result. Established connections retain normal Close.
+            if (_handshakeCancelled) throw new TlsFatalAlert(AlertDescription.user_canceled);
             if (_closed || _received.Count == 0) return -1;
 
             var data = _received.Dequeue();
@@ -58,8 +62,13 @@ internal abstract class UdpDatagramTransport : DatagramTransport {
     public abstract void Send(byte[] buf, int off, int len);
 
     // Readers and the socket producer can still be running when DTLS closes the transport.
-    public void Close() {
+    public void Close() => Close(false);
+
+    internal void CancelHandshake() => Close(true);
+
+    private void Close(bool cancelHandshake) {
         lock (_received) {
+            _handshakeCancelled |= cancelHandshake;
             _closed = true;
             _received.Clear();
             Monitor.PulseAll(_received);

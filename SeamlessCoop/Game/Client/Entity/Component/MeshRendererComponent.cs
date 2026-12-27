@@ -19,16 +19,19 @@ internal class MeshRendererComponent : EntityComponent {
     /// <summary>
     /// The last value of 'enabled' for the mesh renderer.
     /// </summary>
-    private bool _lastEnabled;
+    private bool? _lastEnabled;
 
     public MeshRendererComponent(
         NetClient netClient,
         ushort entityId,
         HostClientPair<GameObject> gameObject,
-        HostClientPair<MeshRenderer> meshRenderer
+        HostClientPair<MeshRenderer> meshRenderer,
+        bool sendInitial
     ) : base(netClient, entityId, gameObject) {
         _meshRenderer = meshRenderer;
-        _lastEnabled = meshRenderer.Host.enabled;
+        // The platform's initial APPEAR may predate registration. Include its
+        // actual visibility alongside the initial Colliders child snapshot.
+        if (!sendInitial) _lastEnabled = meshRenderer.Host.enabled;
 
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
     }

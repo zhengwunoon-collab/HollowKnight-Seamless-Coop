@@ -147,7 +147,7 @@ internal class ConnectInterface {
 
     internal void SteamError(string key) {
         if (key == "steamUnavailable") Logging.Logger.Info("[Support] steam-unavailable");
-        if (key == "steamFailed") Logging.Logger.Info("[Support] steam-failed");
+        if (key is "steamFailed" or "steamHostFailed") Logging.Logger.Info("[Support] steam-failed");
         SetFeedbackText(ErrorColor, key == "steamFullSync"
             ? UiManager.Label(key, UiManager.Label("fullSync"), UiManager.Label("productTitle"), UiManager.Label("serverTitle"))
             : UiManager.Label(key));
@@ -207,11 +207,9 @@ internal class ConnectInterface {
                 break;
             case ConnectionFailedReason.Other:
                 var message = ((ConnectionFailedMessageResult) result).Message;
-                Logging.Logger.Info(Hkmp.Networking.Packet.Data.AdmissionProfile.IsMismatch(message)
-                    ? "[Support] incompatible" : "[Support] rejected");
-                var reason = SystemText.Display(message, UiManager.Locale);
-                if (UpdateClient.Enabled && message == Hkmp.Networking.Packet.Data.AdmissionProfile.VersionMismatch)
-                    reason = UiManager.Label("updatePath");
+                var label = Hkmp.Networking.Packet.Data.AdmissionProfile.CompatibilityLabel(message, UpdateClient.Enabled);
+                Logging.Logger.Info(label != null ? "[Support] incompatible" : "[Support] rejected");
+                var reason = label == null ? SystemText.Display(message, UiManager.Locale) : UiManager.Label(label);
                 SetFeedbackText(ErrorColor, UiManager.Label("loginError", reason));
                 break;
             default:

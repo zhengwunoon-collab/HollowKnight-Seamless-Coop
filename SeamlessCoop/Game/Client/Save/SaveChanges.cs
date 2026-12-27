@@ -307,10 +307,28 @@ internal partial class SaveChanges {
                     root.SetActive(PlayerData.instance.GetBoolInternal(flag));
             }
         }
+        // These two barriers run DeactivateIfPlayerdataTrue only on enable.
+        // Match the opposite side only. The switch side animates its own gate.
+        var blocker = scene.name switch {
+            "Deepnest_26" when _storyChanges.Contains("deepnest26b_switch") => "Toll Gate",
+            "Crossroads_33" when _storyChanges.Contains("shamanPillar") => "sliding_wall",
+            _ => null
+        };
+        if (blocker != null && GameObject.Find(blocker) is { } gate && gate.scene == scene &&
+            gate.GetComponent<DeactivateIfPlayerdataTrue>() is { } toggle &&
+            _storyChanges.Contains(toggle.boolName) && PlayerData.instance.GetBoolInternal(toggle.boolName))
+            gate.SetActive(false);
+
         var prince = scene.name == DreamWake.Prince.Room && _storyChanges.Contains("greyPrinceDefeats");
         foreach (var fsm in Resources.FindObjectsOfTypeAll<PlayMakerFSM>()) {
             if (!fsm || fsm.gameObject.scene != scene || !fsm.enabled) continue;
             var go = fsm.gameObject;
+            if (scene.name == "Ruins1_23" && _storyChanges.Contains("brokenMageWindow") &&
+                go.name == "Quake Window Glass" && fsm.FsmName == "Control" && fsm.ActiveStateName == "Check") {
+                // Preserve the native brokenMageWindowGlass second-stage test.
+                Restart(fsm);
+                continue;
+            }
             // The first crossing only arms the floor. A live collapse must
             // run Break (debris, shake and collision), not the cold removal.
             if (fsm.FsmName == "Break" && fsm.ActiveStateName == "Detect" &&
@@ -678,6 +696,14 @@ internal partial class SaveChanges {
         
         var currentScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
 
+        if (currentScene == "Waterways_07" && name == nameof(PlayerData.waterwaysAcidDrained) &&
+            PlayerData.instance.waterwaysAcidDrained) {
+            // This native reader only checks on entry. Replay its own decision
+            // for an already loaded room, including the paired collision swap.
+            var tank = GameObject.Find("acid water tank")?.LocateMyFSM("FSM");
+            if (tank && tank.ActiveStateName == "Check") tank.SetState("Pause");
+            return;
+        }
         if (currentScene == "Crossroads_01" && name == "menderSignBroken") {
             var sign = GameObject.Find("Crossroads Sign Post");
             if (!sign || sign.LocateMyFSM("FSM") is not { ActiveStateName: "Idle" } hit) return;

@@ -130,9 +130,14 @@ internal sealed partial class BossSpectator {
     private BossRoster _roster;
     private bool _finished;
     private uint? _confirmedVictory;
-    internal void Confirm(EncounterProgress progress) {
-        if (progress is { Activated: true, Remaining: 0 }) _confirmedVictory = progress.RetryLease;
-        else if (progress != null && _confirmedVictory < progress.RetryLease) _confirmedVictory = null;
+    internal void Confirm(EncounterProgress progress, bool live) {
+        if (progress is { Activated: true, Remaining: 0 }) {
+            _confirmedVictory = progress.RetryLease;
+            if (live && progress.RetryLease == RetryLease) {
+                _liveVictory = true;
+                CompleteAchievement();
+            }
+        } else if (progress != null && _confirmedVictory < progress.RetryLease) _confirmedVictory = null;
     }
 
     private EncounterProgress _attempt;
@@ -299,14 +304,38 @@ internal sealed partial class BossSpectator {
                 gate.SendEvent(BossRoster.Warrior(_singleRoom) ? "DREAM GATE OPEN" : "BG OPEN");
     }
 
+    // A departing simulator can transfer the room before anyone has entered
+    // the new fight. There is no active attack or stunned head to resume.
+    internal void PreparePromotion(Dictionary<ushort, Entity> entities, OrdinaryTargets targets) {
+        if (_singleRoom == BossRoster.Champion && _rematch != null && !_finished &&
+            _attempt is { RetryLease: > 0, Activated: false, Members.Length: 0 } && !ActiveAttempt) {
+            Bars.Clear();
+            _damageParts.Clear();
+            RebuildChampion(entities, targets, true);
+        }
+    }
+
+    private void RebuildChampion(Dictionary<ushort, Entity> entities, OrdinaryTargets targets, bool host) {
+        // The encounter inventory also contains scene-owned emitters.
+        // Only replace the captured hierarchy, including its detached terrain.
+        _rematch.Rebuild(new HashSet<ushort>(), entities, targets, host);
+        _combat = _rematch.WaveActors.First(h => h.name == "False Knight Dream").gameObject.LocateMyFSM("FalseyControl");
+        if (_starter && _starter.ActiveStateName != "Detect") _starter.SetState("Detect");
+        BindMembers(_content, entities.Values);
+    }
+
     internal void Restart(EncounterProgress progress, Dictionary<ushort, Entity> entities, OrdinaryTargets targets, bool host) {
         var content = _content;
-        Observe(progress);
-        // An Ordeal wipe returns everyone to the Workshop. ShowDreamKnight
-        // restores the body before native travel. Do not readmit this visit
-        // or carry the old score into a fresh roster during that interval.
-        if (_killCounter) _finished = true;
+        // RetryArena has already validated a newer retry lease. Its revision
+        // can tie a local Publish still in flight when the last Knight fell.
+        _attempt = progress;
+        // ShowDreamKnight restores the body before native travel. Keep the
+        // defeated visit out of the new roster, even on an active trigger.
+        // A living Knight still approaching a dream must remain eligible.
+        if (_killCounter || (BossRoster.DreamRematch(_singleRoom) || _singleRoom == BossRoster.Nightmare) &&
+            HeroController.instance && HeroController.instance.cState.dead) _finished = true;
         _roster = null;
+        _liveVictory = _awardSent = false;
         _damageParts.Clear();
         _cage.Clear();
         _lordsController = null;
@@ -327,7 +356,10 @@ internal sealed partial class BossSpectator {
         // The Vessel trigger and gate stay in the live room across retries.
         // Only additive encounters and rebuilt Guardian ranges replace their bounds.
         if (_rematch == null) _area = null;
-        _finished = false;
+        // The defeated simulator can still author updates on the new lease
+        // until native dream travel completes. Reset its actors as well, but
+        // never send another admission from the departing Knight.
+        if (!BossRoster.DreamRematch(_singleRoom)) _finished = false;
         _lastBossTarget = null;
         Bars.Clear();
         foreach (var shot in _effects.ToArray()) if (shot && shot.activeInHierarchy) shot.Recycle();
@@ -342,6 +374,10 @@ internal sealed partial class BossSpectator {
             foreach (var gate in _openGates)
                 if (gate && gate.ActiveStateName == "Close 2") gate.SendEvent("BG OPEN");
             if (BossRoster.Warrior(_singleRoom)) OpenTrackedGates();
+            if (_singleRoom == BossRoster.Champion) {
+                RebuildChampion(entities, targets, host);
+                return;
+            }
             _rematch.Rebuild(new HashSet<ushort>(Members), entities, targets, host);
             var body = _rematch.WaveActors.Single().gameObject;
             if (_singleRoom == BossRoster.VesselRoom) {
@@ -399,6 +435,7 @@ internal sealed partial class BossSpectator {
             _chainHistory = progress.Remaining;
         if (arriving && progress is { Activated: false, Members.Length: > 0 }) {
             RestoreCaptive();
+            _ascent?.PrepareArrival();
             if (_killCounter && progress.Remaining > 0) _joinedOrdeal = true;
         }
         if (progress != null && (_attempt == null || progress.Revision > _attempt.Revision)) _attempt = progress;
@@ -582,7 +619,7 @@ internal sealed partial class BossSpectator {
         // The world clear precedes the final native corpse animation. Retire the HUD
         // immediately; the battle FSM still owns its gates and terminal action.
         if (_battle && !Lords && !Watchers && PlayerData.instance.falseKnightDefeated) Bars.Clear();
-        else Bars.Update(host, _battle && !_finished && _client.UpdateManager.Admitted);
+        else Bars.Update(host, !_finished && !_hornetKilled && _client.UpdateManager.Admitted, ShowingSpectatorControls);
         var arena = _arena();
         if (_client.UpdateManager.VictoryRevival && _client.UpdateManager.Admitted &&
             HeroController.instance && !HeroController.instance.cState.dead &&
@@ -714,6 +751,7 @@ internal sealed partial class BossSpectator {
     internal bool Apply(BossRoster roster) {
         if (_roster != null && roster.Room == _roster.Room && roster.Revision <= _roster.Revision) return false;
         _roster = roster;
+        CompleteAchievement();
         if (roster.Dead && !_carryingDeath && _return == null && !_client.UpdateManager.Admitted &&
             HeroController.instance && !HeroController.instance.cState.dead &&
             roster.Room == _client.UpdateManager.Room && _confirmedVictory == null)
@@ -755,6 +793,7 @@ internal sealed partial class BossSpectator {
         _deferredClose = null;
         _openGates = null;
         _confirmedVictory = null;
+        _liveVictory = _awardSent = false;
         _rematch?.Dispose();
         _rematch = null;
         ClearGodhome();
@@ -1134,8 +1173,11 @@ internal sealed partial class BossSpectator {
         GameObject following = null;
         Vector3? victorySpot = null;
         var epilogue = false;
-        var inputHeld = false;
+        // Native control can return while the dead Knight has no colliders.
+        // Keep the visit's origin, then test its current terrain at victory.
+        var deathOrigin = hero.transform.position;
         try {
+            UiManager.InternalChatBox.SetWatching(true);
             yield return initialWait;
             while (_client.IsConnected) {
                 var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
@@ -1154,6 +1196,7 @@ internal sealed partial class BossSpectator {
                     lighting = new ViewLighting(hero, true);
                     deathAreas = null;
                     room = active;
+                    deathOrigin = hero.transform.position;
                     stamp = _client.UpdateManager.Room;
                     retry = RetryLease;
                     _carryingDeath = false;
@@ -1176,10 +1219,6 @@ internal sealed partial class BossSpectator {
                     Logger.Info($"[M12] spectator continued scene={room.name} visit={stamp.Visit}");
                 }
                 if (room != active || stamp.Visit != _client.UpdateManager.Room.Visit) break;
-                if ((dream || room.name == Finale.Dream) && !inputHeld) {
-                    UiManager.InternalChatBox.SetWatching(true);
-                    inputHeld = true;
-                }
                 if (_client.UpdateManager.BossRetry && (arena?.AttemptLease ?? RetryLease) > retry) break;
                 if (_roster is { Dead: true } current && current.Room == _client.UpdateManager.Room) {
                     var complete = arena?.VictoryReady ?? VictoryReady;
@@ -1202,7 +1241,7 @@ internal sealed partial class BossSpectator {
                                 break;
                             }
                         } else {
-                            victorySpot = SafeGround(hero, hero.transform.position);
+                            victorySpot = SafeGround(hero, deathOrigin);
                             if (victorySpot == null && following) victorySpot = SafeGround(hero, following.transform.position);
                             if (victorySpot.HasValue) break;
                         }
@@ -1238,7 +1277,7 @@ internal sealed partial class BossSpectator {
         } finally {
             lighting.Offset();
             _carryingDeath = false;
-            if (inputHeld) UiManager.InternalChatBox.SetWatching(false);
+            UiManager.InternalChatBox.SetWatching(false);
             _spectatorHud.Hide();
             if (target) Follow(target, originalFollow);
             foreach (var body in bodies) if (body) body.enabled = true;

@@ -80,6 +80,9 @@ internal sealed class OrdinaryTargets {
         On.HutongGames.PlayMaker.FsmState.OnFixedUpdate += OnArenaPhysics;
         On.HutongGames.PlayMaker.Actions.DistanceFly.DoBuzz += Steer;
         On.HutongGames.PlayMaker.Actions.DistanceFlyV2.DoBuzz += Steer;
+        On.HutongGames.PlayMaker.Actions.DistanceFlySmooth.DoChase += Steer;
+        On.HutongGames.PlayMaker.Actions.GetAngleToTarget2D.DoGetAngle += Aim;
+        On.HutongGames.PlayMaker.Actions.LookAt2dGameObjectSmooth.DoLookAt += Aim;
         On.HutongGames.PlayMaker.Actions.ChaseObject.DoBuzz += Chase;
         On.HutongGames.PlayMaker.Actions.ChaseObjectV2.DoChase += Chase;
         On.HutongGames.PlayMaker.Actions.ChaseObjectGround.DoChase += Chase;
@@ -108,6 +111,9 @@ internal sealed class OrdinaryTargets {
         On.HutongGames.PlayMaker.FsmState.OnFixedUpdate -= OnArenaPhysics;
         On.HutongGames.PlayMaker.Actions.DistanceFly.DoBuzz -= Steer;
         On.HutongGames.PlayMaker.Actions.DistanceFlyV2.DoBuzz -= Steer;
+        On.HutongGames.PlayMaker.Actions.DistanceFlySmooth.DoChase -= Steer;
+        On.HutongGames.PlayMaker.Actions.GetAngleToTarget2D.DoGetAngle -= Aim;
+        On.HutongGames.PlayMaker.Actions.LookAt2dGameObjectSmooth.DoLookAt -= Aim;
         On.HutongGames.PlayMaker.Actions.ChaseObject.DoBuzz -= Chase;
         On.HutongGames.PlayMaker.Actions.ChaseObjectV2.DoChase -= Chase;
         On.HutongGames.PlayMaker.Actions.ChaseObjectGround.DoChase -= Chase;
@@ -431,15 +437,34 @@ internal sealed class OrdinaryTargets {
                         case DistanceFlyV2 fly when ReferenceEquals(fly.target, hero):
                             fly.target = Pursue(state);
                             break;
-                        case CheckTargetDirection direction when actor.OneShot.Enter != null && ReferenceEquals(direction.target, hero):
+                        case CheckTargetDirection direction when ReferenceEquals(direction.target, hero) &&
+                            (actor.OneShot.Enter != null || state.Name is "Turn?" or "Attack Pause" or "Attack Pause Run" or "Run"):
                             direction.target = selected ??= new FsmGameObject();
                             break;
                         case FaceObject face when ReferenceEquals(face.objectB, hero):
                             face.objectB = selected ??= new FsmGameObject();
                             break;
+                        // These are consumers of the pursuit decision, not new
+                        // decisions. Keep the native angle, spread and launch.
+                        case GetAngleToTarget2D angle when angle.Enabled && ReferenceEquals(angle.target, hero):
+                            angle.target = selected ??= new FsmGameObject();
+                            break;
+                        case FireAtTarget shot when shot.Enabled && ReferenceEquals(shot.target, hero):
+                            shot.target = selected ??= new FsmGameObject();
+                            break;
+                        case GetXDistance distance when distance.Enabled && ReferenceEquals(distance.target, hero):
+                            distance.target = selected ??= new FsmGameObject();
+                            break;
                         case GetDistance range when ReferenceEquals(range.target, hero) &&
-                            state.Actions.Any(a => a is FaceObject):
+                            (state.Name is "Attack Choice" or "Attack Antic" or "Spit Antic" or "Chase" ||
+                             state.Actions.Any(a => a is FaceObject)):
                             range.target = selected ??= new FsmGameObject();
+                            break;
+                        // Some attacks measure Hero -> Self in the same state
+                        // that faces Self -> Hero. Preserve the authored order.
+                        case GetDistance range when range.Enabled && ReferenceEquals(range.gameObject?.GameObject, hero) &&
+                            state.Actions.Any(a => a is FaceObject { Enabled: true }):
+                            range.gameObject.GameObject = selected ??= new FsmGameObject();
                             break;
                     }
                 }
@@ -753,6 +778,19 @@ internal sealed class OrdinaryTargets {
         if (!AwaitKnight(action.Fsm, action.target)) orig(action);
     }
 
+    // Summoned and the turret's Check/Shot Pause can run again before a Knight returns.
+    private void Steer(On.HutongGames.PlayMaker.Actions.DistanceFlySmooth.orig_DoChase orig, DistanceFlySmooth action) {
+        if (!AwaitKnight(action.Fsm, action.target)) orig(action);
+    }
+
+    private void Aim(On.HutongGames.PlayMaker.Actions.GetAngleToTarget2D.orig_DoGetAngle orig, GetAngleToTarget2D action) {
+        if (!AwaitKnight(action.Fsm, action.target)) orig(action);
+    }
+
+    private void Aim(On.HutongGames.PlayMaker.Actions.LookAt2dGameObjectSmooth.orig_DoLookAt orig, LookAt2dGameObjectSmooth action) {
+        if (action.targetObject == null || !AwaitKnight(action.Fsm, action.targetObject)) orig(action);
+    }
+
     private void Chase(On.HutongGames.PlayMaker.Actions.ChaseObject.orig_DoBuzz orig, ChaseObject action) {
         if (!AwaitKnight(action.Fsm, action.target)) orig(action);
     }
@@ -783,6 +821,39 @@ internal sealed class OrdinaryTargets {
         orig(state);
     }
 
+    // A late animation event can arrive after the last eligible Knight died or left.
+    // The shot is created *before* FireAtTarget and its angle is read again by the
+    // following effect. Cancel the whole emission at its native recovery boundary.
+    private static string ShotRecovery(string control, string next) => (control, next) switch {
+        ("spitter", "Fire Dribble") => "Distance Fly",
+        ("Shoot", "Spit") => "Movestart",
+        ("Mage", "Summoned") or ("Plant Turret", "Idle Anim") or ("Crystal Flyer", "Alert") => next,
+        _ => null
+    };
+
+    private bool CancelEmptyShot(Actor actor, FsmState state) {
+        if (!actor.TracksKnight || actor.Entity is not { OrdinaryTarget: true } || state.Transitions.Length != 1 ||
+            ShotRecovery(state.Fsm.Name, state.Transitions[0].ToState) is not { } recovery ||
+            state.Fsm.GetState(recovery) == null) return false;
+        foreach (var action in state.Actions) {
+            if (action is not FireAtTarget { Enabled: true, everyFrame: false } shot ||
+                !actor.HeroVariables.Contains(shot.target)) continue;
+            // The earlier sight test can share a frame with a death or disconnect.
+            _frame = -1;
+            var body = Body(actor);
+            if (body) {
+                shot.target.Value = body.gameObject;
+                return false;
+            }
+            // Deephunter lit its tell in Antic. Keep the matching renderer reset.
+            foreach (var effect in state.Actions)
+                if (effect is SetMeshRenderer { Enabled: true } mesh && !mesh.active.Value) mesh.OnEnter();
+            state.Fsm.SetState(recovery);
+            return true;
+        }
+        return false;
+    }
+
     private void OnDecision(On.HutongGames.PlayMaker.FsmState.orig_OnEnter orig, FsmState state) {
         if (!_manager.IsSceneHost || !_fsms.TryGetValue(state.Fsm, out var actor)) {
             orig(state);
@@ -805,6 +876,7 @@ internal sealed class OrdinaryTargets {
         // RefreshBindings runs at the end of the same arena update.
         if (actor.TracksKnight && !actor.Target && _manager.Arena is { Fighting: true } arena &&
             arena.Contains(actor.Health)) Body(actor);
+        if (state.Name == "Fire" && CancelEmptyShot(actor, state)) return;
         var actions = state.Actions;
         if (actor.Aim != null) {
             // A throw can branch again after facing. CheckTargetDirection

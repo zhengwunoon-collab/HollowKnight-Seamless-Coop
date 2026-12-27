@@ -26,6 +26,7 @@ internal class ServerConnectionManager : ConnectionManager {
     /// </summary>
     private readonly ushort _clientId;
     internal bool GiftsOffered { get; set; }
+    internal string ProductVersion { get; set; }
     internal bool EssenceOffered { get; set; }
     internal bool FinaleOffered { get; set; }
     internal bool JournalOffered { get; set; }

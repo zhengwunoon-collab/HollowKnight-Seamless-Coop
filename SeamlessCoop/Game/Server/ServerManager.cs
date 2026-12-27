@@ -408,6 +408,7 @@ internal abstract partial class ServerManager : IServerManager {
     }
 
     private string _gameCode;
+    protected string LegacyGuestNotice { get; set; }
     // A UDP kick can be lost. Block only automatic return in this live session.
     private readonly HashSet<string> _removedGuests = new();
     internal string GameCode => _netServer.IsStarted ? _gameCode : null;
@@ -716,6 +717,13 @@ internal abstract partial class ServerManager : IServerManager {
                       _entityData.TryGetValue(new ServerEntityKey(scene, member), out var entity) &&
                       entity.TerminalHealth != null) != 2
                 : previous?.State == BossRoster.SoulBreak)) return;
+        // A survivor's conversation cue and the simulator's one-shot HORNET LEAVE can both
+        // advance the same combat revision. Serialize the terminal edge after the cue, retaining
+        // its validated roster. Room, attempt and terminal health checks still apply.
+        if (scene == BossRoster.SentinelRoom && previous is { Activated: false, State: BossRoster.SentinelDialogue } &&
+            progress is { Activated: true, State: BossRoster.HornetRetreat, Remaining: 0 } &&
+            progress.Revision == previous.Revision && previous.Revision < uint.MaxValue)
+            progress = progress with { Revision = previous.Revision + 1, Members = previous.Members };
         if (string.IsNullOrEmpty(progress.State) || progress.RetryLease != (previous?.RetryLease ?? 0) ||
             previous != null && (previous.Revision >= progress.Revision || previous.Activated && !progress.Activated)) return;
         if ((scene is BossRoster.GuardianRoom or BossRoster.EnragedRoom || BossRoster.SingleBoss(scene)) && progress.Activated) {
@@ -973,9 +981,10 @@ internal abstract partial class ServerManager : IServerManager {
                         if (terminal.Room != player.Room || terminal.UpdateTypes.Count != 1 ||
                             !terminal.UpdateTypes.Contains(EntityUpdateType.Data) || terminal.GenericData.Count != 1 ||
                             terminal.GenericData[0].Type != EntityComponentType.HealthSnapshot ||
+                            EnemyHealthSnapshot.Decode(terminal.GenericData[0]) is not { } health) continue;
+                        if (!(health.Dead && IsShadeSlot(terminal.Id)) &&
                             !OrdinarySpawnCatalog.Contains(player.CurrentScene, terminal.Id) &&
-                            !SaveDataMapping.Instance.PermanentActors.ContainsSecond((player.CurrentScene, terminal.Id)) ||
-                            EnemyHealthSnapshot.Decode(terminal.GenericData[0]) == null) continue;
+                            !SaveDataMapping.Instance.PermanentActors.ContainsSecond((player.CurrentScene, terminal.Id))) continue;
                         OnReliableEntityUpdate(id, terminal);
                     }
                 }
@@ -1043,6 +1052,11 @@ internal abstract partial class ServerManager : IServerManager {
 
         var resumed = FullSynchronisation && playerData.BossParticipants && RejoinChallenge(playerData);
         SendSceneBootstrap(playerData);
+        // A login reply can arrive before the guest has registered its chat handler.
+        if (playerData.PendingReleaseNotice is { } notice) {
+            playerData.PendingReleaseNotice = null;
+            SendMessage(id, notice);
+        }
         if (playerData.CooperativeChallenges) ConfirmChallengeVisit(playerData);
         if (resumed) SendBossRoster(newSceneName, _arenaLives[newSceneName]);
         if (newSceneName == SaveDataMapping.MineEntrance) SendMinerVisitors();
@@ -1789,6 +1803,7 @@ internal abstract partial class ServerManager : IServerManager {
             return;
         }
 
+        _netServer.GetUpdateManagerForClient(id)?.TraceSession("peer-left", id);
         Logger.Info($"Received PlayerDisconnect data from ({id}, {playerData.Username})");
 
         ProcessPlayerDisconnect(id);
@@ -2370,10 +2385,22 @@ internal abstract partial class ServerManager : IServerManager {
                 Logger.Info($"[T29] owner reconnect settled peer={netServerClient.Id}");
             }
             serverInfo.CurrentSave = ServerSaveData.GetCurrentSaveData(clientInfo.AuthKey);
+            playerData.ProductVersion = FullSynchronisation ? netServerClient.ConnectionManager.ProductVersion : null;
+            var latest = playerData.ProductVersion;
             // Apply the same visit-local view to a new login, never to the saved world.
             foreach (var peer in _playerData.Values) {
                 if (peer.NpcDeparture is { } departure) serverInfo.CurrentSave.SaveData.Remove(departure);
+                if (playerData.ProductVersion == null || peer.ProductVersion == null) continue;
+                if (PeerRelease.Newer(peer.ProductVersion, latest)) latest = peer.ProductVersion;
+                if (PeerRelease.Newer(playerData.ProductVersion, peer.ProductVersion))
+                    _netServer.GetUpdateManagerForClient(peer.Id)?.SetSaveUpdate(PeerRelease.Index,
+                        System.Text.Encoding.ASCII.GetBytes(playerData.ProductVersion));
             }
+            // Echo support to capable guests even if their own build is the newest.
+            if (latest != null)
+                serverInfo.CurrentSave.SaveData[PeerRelease.Index] = System.Text.Encoding.ASCII.GetBytes(latest);
+            else if (FullSynchronisation && !OwnsLocalSave(clientInfo.AuthKey) && clientInfo.Admission?.Automatic != true)
+                playerData.PendingReleaseNotice = LegacyGuestNotice;
             playerData.RoomViewOffered = FullSynchronisation && netServerClient.ConnectionManager.RoomViewOffered;
             if (playerData.RoomViewOffered) serverInfo.CurrentSave.SaveData[RoomFrame.Index] = [1];
             playerData.PendingAdmission = keyPayments && !ServerSaveData.PlayerSaveData.ContainsKey(clientInfo.AuthKey);
@@ -2616,6 +2643,7 @@ internal abstract partial class ServerManager : IServerManager {
     /// <param name="id">The ID of the player.</param>
     /// <param name="packet">The SaveUpdate packet data.</param>
     protected virtual void OnSaveUpdate(ushort id, SaveUpdate packet) {
+        if (packet.SaveDataIndex == PeerRelease.Index) return; // Only the login slice may announce a build.
         if (!FullSynchronisation) {
             return;
         }
@@ -3007,7 +3035,17 @@ internal abstract partial class ServerManager : IServerManager {
             packet.Value = EncodeUtil.EncodeSaveDataValue(merged);
         }
 
+        if (pdVarName == "hasShadowDash" && playerSpecific && packet.Value is [1] &&
+            playerData.CurrentScene == "Abyss_10" && !ServerSaveData.IsSet(destination, packet.SaveDataIndex))
+            _netServer.GetUpdateManagerForClient(id)?.TraceSession(playerData.IsSceneHost ? "cloak-owner" : "cloak-peer", id);
+
         destination[packet.SaveDataIndex] = packet.Value;
+        // A remote Switch Control can enter Hit directly, skipping Player Data?.
+        // Commit the downstream reader with the validated shared activation.
+        if (persistentItemData != null && SaveDataMapping.SwitchFlags.TryGetValue(persistentItemData, out var field)) {
+            var flag = SaveDataMapping.Instance.PlayerDataIndices[field];
+            if (TryCommitWorldFlag(flag)) BroadcastWorldFlag(flag);
+        }
         if (!playerSpecific) {
             foreach (var idPlayerDataPair in _playerData) {
                 var otherId = idPlayerDataPair.Key;

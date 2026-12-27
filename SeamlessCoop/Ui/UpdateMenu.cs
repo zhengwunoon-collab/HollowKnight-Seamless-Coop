@@ -3,11 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using Hkmp.Networking.Client;
+using Hkmp.Networking.Packet.Data;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -20,8 +20,17 @@ internal static class UpdateClient {
     internal static bool Enabled => Pin.Length == 2;
     internal static bool HasMirror => Enabled && Pin[1] == "1";
     internal static bool Available { get; set; }
-    internal static string Version => typeof(UpdateClient).Assembly
-        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
+    internal static string Version => PeerRelease.Local;
+    internal static volatile string Peer;
+    internal static void ObservePeer(byte[] bytes) {
+        if (!Enabled) return;
+        var version = PeerRelease.Read(bytes);
+        if (PeerRelease.Newer(version, Version)) Peer = version;
+    }
+
+    // At most two extra idle-title checks per session. A failed download never retries itself.
+    internal static int RetryDelay(string mode, string error, int attempts) =>
+        mode == "check" && error == "network" ? attempts switch { 0 => 15, 1 => 60, _ => 0 } : 0;
 
     private static string[] LoadPin() {
         using var stream = typeof(UpdateClient).Assembly.GetManifestResourceStream("SeamlessCoop.UpdatePin");
@@ -32,6 +41,7 @@ internal static class UpdateClient {
 
     internal sealed class Request {
         internal volatile int Percent;
+        internal volatile string Notice;
         internal string Id, Target, Notes, Error;
         internal int Bytes;
         internal bool Waiting, Cancelled;
@@ -48,10 +58,31 @@ internal static class UpdateClient {
                     using var sha = SHA256.Create();
                     if (string.Concat(sha.ComputeHash(bytes).Select(b => b.ToString("x2"))) != Pin[0])
                         throw new IOException();
+#if SIGNED_NOTICES
+                    var notices = mode == "check" && !mirror
+                        ? SeamlessCoop.Setup.SignedNotice.FromPinned(bytes, preview, Version) : null;
+                    Notice = notices?.Cached();
+#endif
                     using var process = Process.Start(new ProcessStartInfo(file, args) {
                         UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
                         WorkingDirectory = Path.GetDirectoryName(file)
                     });
+#if SIGNED_NOTICES
+                    // A slow API must not delay discovery until the player has left the title.
+                    // Race only metadata. The helper is still the sole source of actionable offers.
+                    var pages = new Lazy<Task<byte[]>>(() => Task.Run(() => {
+                        var signed = notices.Fetch();
+                        if (signed == null) return null;
+                        try {
+                            var version = notices.Verify(signed);
+                            if (!PeerRelease.Newer(Notice, version)) Notice = version;
+                            return signed;
+                        } catch (Exception e) when (e is SeamlessCoop.Setup.Failure or DecoderFallbackException) {
+                            return null;
+                        }
+                    }));
+                    if (notices != null && !process.WaitForExit(1500)) _ = pages.Value;
+#endif
                     string line;
                     while ((line = process.StandardOutput.ReadLine()) != null) {
                         var parts = line.Split(' ');
@@ -59,12 +90,29 @@ internal static class UpdateClient {
                             case "progress": Percent = int.Parse(parts[1]); break;
                             case "waiting": Waiting = true; return;
                             case "cancel": Cancelled = true; return;
-                            case "error": Error = parts[1]; return;
+                            case "error":
+                                Error = parts[1];
+#if SIGNED_NOTICES
+                                if (notices != null) {
+                                    if (Error == "network") {
+                                        if (pages.Value.GetAwaiter().GetResult() is { } signed)
+                                            notices.Remember(signed, Notice);
+                                    } else notices.Forget();
+                                }
+#endif
+                                return;
                             case "offer":
                                 Id = parts[1];
                                 Target = parts[2];
                                 Bytes = int.Parse(parts[3]);
                                 Notes = Encoding.UTF8.GetString(Convert.FromBase64String(parts[4]));
+#if SIGNED_NOTICES
+                                if (notices != null) {
+                                    var backup = pages.IsValueCreated ? pages.Value : null;
+                                    _ = Task.Run(async () => notices.CacheOffer(
+                                        backup == null ? null : await backup, Target, Id));
+                                }
+#endif
                                 return;
                         }
                     }
@@ -84,6 +132,10 @@ internal partial class UiManager {
     private string _jobMode;
     private bool _preview, _mirror, _staged, _announced;
     private int _noticeLanguage;
+    private int _retries;
+    private float _nextRetry;
+    private string _verifiedNotice;
+    private bool _automatic, _peerShown;
     private float _titleSince = -1;
     private MenuScreen _progressPage;
     private AutoLocalizeTextUI _coopEntry;
@@ -103,8 +155,16 @@ internal partial class UiManager {
         !_connectInterface.Connecting && Steam?.Busy != true && Steam?.Client == null;
 
     // Adapted from HKMultiplayerMOD UpdateCheck.Begin / Update (09e8ae3, MIT).
-    // One quiet check after settling on the title. Completion never steals focus.
+    // Only the pinned companion can supply a downloadable offer.
     private void PollUpdates() {
+        if (UpdateClient.Peer is { } peer && _netClient.IsConnected && InternalChatBox != null) {
+            UpdateClient.Peer = null;
+            if (!_peerShown && _modSettings.AutoCheckUpdates &&
+                PeerRelease.Newer(peer, UpdateClient.Version, _modSettings.PreviewReleases)) {
+                _peerShown = true;
+                InternalChatBox.AddMessage(Label("peerNewer", peer));
+            }
+        }
         if (_work != null && _work.IsCompleted) {
             var showing = _progressPage && _campaignMenu == _progressPage &&
                 UM.currentDynamicMenu == _progressPage && AtTitle();
@@ -125,6 +185,15 @@ internal partial class UiManager {
             if (_job.Id != null) {
                 _offer = _job;
                 _staged = _jobMode != "check";
+                _verifiedNotice = _job.Target;
+            } else if (_jobMode == "check") {
+                _verifiedNotice = _job.Error == "network" ? _job.Notice : null;
+                var delay = UpdateClient.RetryDelay(_jobMode, _job.Error, _retries);
+                if (delay > 0 && _modSettings.AutoCheckUpdates) {
+                    _retries++;
+                    _nextRetry = Time.unscaledTime + delay;
+                    _announced = false;
+                }
             }
             if (showing) {
                 if (_job.Cancelled) ReturnFromSteam();
@@ -137,15 +206,21 @@ internal partial class UiManager {
         }
         if (_titleSince < 0) _titleSince = Time.unscaledTime;
         if (_work == null && (_preview != _modSettings.PreviewReleases ||
-            _mirror != _modSettings.UseUpdateMirror || _noticeLanguage != Locale)) {
+            _mirror != _modSettings.UseUpdateMirror || _noticeLanguage != Locale ||
+            _automatic != _modSettings.AutoCheckUpdates)) {
             _offer = null;
             _staged = false;
             _preview = _modSettings.PreviewReleases;
             _mirror = _modSettings.UseUpdateMirror;
             _noticeLanguage = Locale;
+            _automatic = _modSettings.AutoCheckUpdates;
+            _verifiedNotice = null;
+            _retries = 0;
+            _nextRetry = 0;
             _announced = false;
         }
-        var notice = _offer != null;
+        if (_work != null && _jobMode == "check" && _job.Notice != null) _verifiedNotice = _job.Notice;
+        var notice = _offer != null || _verifiedNotice != null;
         if (UpdateClient.Available != notice) {
             UpdateClient.Available = notice;
             if (_coopEntry) _coopEntry.RefreshTextFromLocalization();
@@ -156,7 +231,8 @@ internal partial class UiManager {
                 _progressPage.title.GetComponent<Text>().text = Label("updateFetching", _job.Percent);
             return;
         }
-        if (_announced || !_modSettings.AutoCheckUpdates || Time.unscaledTime - _titleSince < 2f ||
+        if (_announced || !_modSettings.AutoCheckUpdates || Time.unscaledTime < _nextRetry ||
+            Time.unscaledTime - _titleSince < 2f ||
             UM.menuState != GlobalEnums.MainMenuState.MAIN_MENU || UM.IsAnimatingMenus || UM.IsFadingMenu) return;
         BeginUpdate("check", false);
     }
@@ -223,8 +299,9 @@ internal partial class UiManager {
                 if (Steam?.Online == true && Environment.GetEnvironmentVariable("SteamAppId") == "367520")
                     actions.Add((Label("updateRestart"), () => BeginUpdate("restart")));
             } else actions.Add((Label("updateFetch"), () => BeginUpdate("fetch")));
-            actions.Add((Label("updateLater"), () => { _offer = null; Back(); }));
+            actions.Add((Label("updateLater"), () => { _offer = null; _verifiedNotice = null; Back(); }));
         } else {
+            if (_verifiedNotice != null) details.Add(Label("updateSeen", _verifiedNotice));
             details.Add(Label("verLine", Label("productTitle"), version));
             actions.Add((Label("updateCheck"), () => BeginUpdate("check")));
             actions.Add((Label("updateOffline"), () => BeginUpdate("offline")));

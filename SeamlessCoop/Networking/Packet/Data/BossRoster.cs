@@ -113,6 +113,12 @@ internal class BossRoster : IRoomData {
     internal static bool Trial(string room) => room is "Room_Colosseum_Bronze" or "Room_Colosseum_Silver" or "Room_Colosseum_Gold";
     internal static bool Repeatable(string room) => Trial(room) || room is Finale.Core or Finale.Dream || room == Tent || DreamBattle(room);
 
+    // Single-opponent campaign encounters only. An admitted wave, multiple
+    // independent bosses or an ending does not imply a single active HP pool.
+    internal static bool CampaignBar(string room) =>
+        Supports(room) || HornetFight(room) || SingleBoss(room) || Troupe(room) || DreamRematch(room) ||
+        room is SoulRoom or GuardianRoom or EnragedRoom;
+
     internal static bool SupportsAdmission(string room, bool hornet = true) =>
         Supports(room) || hornet && (Repeatable(room) || SingleBoss(room) || room is HornetRoom or SentinelRoom or
             WatcherRoom or LordsRoom or SoulRoom or GuardianRoom or EnragedRoom);

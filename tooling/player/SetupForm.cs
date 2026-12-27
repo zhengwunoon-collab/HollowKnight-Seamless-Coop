@@ -82,7 +82,8 @@ internal sealed class SetupForm : Form {
     }
 
     private void RefreshText() {
-        Text = _title.Text = L("title");
+        _title.Text = L("title");
+        Text = _title.Text + "  " + Application.ProductVersion;
         _caption.Text = L("folder");
         _detail.Text = L("detail");
         _browse.Text = L("browse");
@@ -121,22 +122,26 @@ internal sealed class SetupForm : Form {
         try {
             var installer = new Installer(folder, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow"));
-            var prepare = installer.PrepareOnly;
             installer.ConfirmReplacement = ConfirmReplacement;
+            installer.PreparingViews = () => Invoke(new Action(() => _status.Text = L("preparingViews")));
             await Task.Run(() => installer.Run(remove));
-            _resultKey = remove ? "removed" : prepare ? "prepared" : "success";
+            _resultKey = remove ? "removed" : installer.PrepareOnly ? "prepared" : "success";
         } catch (OperationCanceledException) {
             _resultKey = null;
         } catch (Failure e) {
             _resultKey = e.Message;
             _resultItem = e.Item;
+        } catch (PathTooLongException) {
+            _resultKey = "shortPath";
+        } catch (IOException e) when ((e.HResult & 0xffff) is 32 or 33) {
+            _resultKey = "fileBusy";
         } catch (UnauthorizedAccessException) {
             _resultKey = "permission";
         } catch (Exception e) {
             _resultKey = "failed";
-            _resultItem = e.GetType().Name;
+            _resultItem = "0x" + e.HResult.ToString("X8");
         } finally {
-            if (_resultKey != null) Hkmp.Support.LastOperation.Write(false, _resultKey);
+            if (_resultKey != null) Hkmp.Support.LastOperation.Write(false, _resultKey is "shortPath" or "fileBusy" ? "failed" : _resultKey);
             _busy = false;
             Enabled = true;
             RefreshText();

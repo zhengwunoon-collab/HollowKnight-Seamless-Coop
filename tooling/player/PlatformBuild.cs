@@ -68,7 +68,8 @@ internal static class PlatformBuild {
         }
     }
 
-    internal static Dictionary<string, string> Prepare(string root, Plan plan, string work, Func<string, string> original) {
+    internal static Dictionary<string, string> Prepare(string root, Plan plan, string work, Func<string, string> original,
+        Action preparingViews) {
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string InBuild(string name) => Path.Combine(work, name);
         foreach (var entry in plan.vanilla) {
@@ -77,6 +78,7 @@ internal static class PlatformBuild {
             File.Copy(source, InBuild(entry.Key));
         }
         foreach (var entry in plan.files) {
+            if (entry.Key.StartsWith("Build/Reader/", StringComparison.Ordinal)) continue;
             var src = plan.manual && entry.Key.StartsWith("Mod/")
                 ? Path.Combine(root, "..", "SeamlessCoop", Path.GetFileName(entry.Key))
                 : Path.Combine(root, entry.Key);
@@ -89,25 +91,42 @@ internal static class PlatformBuild {
                 if (entry.Key.StartsWith("Runtime/")) files.Add(name, InBuild(name));
             }
         }
-        void Tool(string tool, string args) {
-            using var process = Process.Start(new ProcessStartInfo(InBuild(tool + ".exe"), args) {
+        void Tool(string tool, string args, string executable = null) {
+            using var process = Process.Start(new ProcessStartInfo(executable ?? InBuild(tool + ".exe"), args) {
                 WorkingDirectory = work, UseShellExecute = false, CreateNoWindow = true
             });
             process.WaitForExit();
             if (process.ExitCode != 0) throw new Failure("build", tool);
         }
         var data = Directory.GetParent(original("TeamCherry.TK2D.dll")).Parent.FullName;
+        foreach (var name in new[] { "globalgamemanagers", "globalgamemanagers.assets", "resources.assets", "resources.assets.resS" })
+            if (!File.Exists(Path.Combine(data, name))) throw new Failure("version", name);
         var current = Path.Combine(data, "Managed", Views);
         bool CurrentViews() {
             if (!File.Exists(current)) return false;
             using var file = new BinaryReader(File.OpenRead(current));
-            return file.BaseStream.Length >= 8 && file.ReadUInt32() == 0x3232324d; // M222, rotated atlas sprites and scenery
+            return file.BaseStream.Length > 8 && file.ReadUInt32() == 0x3232324d &&
+                   file.ReadInt32() is >= 1 and <= 2048;
         }
         if (CurrentViews()) {
             // Installer has already verified the receipt and exact base game.
             files.Add(Views, current);
         } else {
-            Tool("PrepareViews", "\"" + data + "\" --output " + Views);
+            preparingViews?.Invoke();
+            const string prefix = "Build/Reader/";
+            var reader = Path.Combine(root, "Build", "Reader");
+            // This directory is an executable dependency. Reject additional importable
+            // files and links as well as missing or changed modules before running it.
+            var expected = new HashSet<string>(plan.files.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)));
+            foreach (var path in Installer.Files(reader)) {
+                var name = prefix + path.Substring(reader.Length + 1).Replace('\\', '/');
+                if (!expected.Remove(name) || Sha256(path) != plan.files[name]) throw new Failure("payload", name);
+            }
+            if (expected.Count != 0) throw new Failure("payload", expected.First());
+            var script = Path.Combine(reader, "prepare_views.py");
+            var generator = Path.Combine(reader, "TypeTreeGeneratorAPI.dll");
+            Tool("prepare_views.py", $"-I -B \"{script}\" \"{data}\" --generator \"{generator}\" --output {Views}",
+                Path.Combine(reader, "python.exe"));
             files.Add(Views, InBuild(Views));
         }
         const string core = "Assembly-CSharp.dll";

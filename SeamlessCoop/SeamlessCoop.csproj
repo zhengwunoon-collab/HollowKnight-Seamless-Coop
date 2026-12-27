@@ -8,19 +8,29 @@
         <AssemblyName>HKMP</AssemblyName>
         <Product>Hollow Knight Seamless Co-op</Product>
         <AssemblyTitle>Hollow Knight Seamless Co-op</AssemblyTitle>
-        <Version>0.5.0-rc.30</Version>
+        <Version>0.5.0-rc.35</Version>
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <AssemblyVersion>0.0.0.0</AssemblyVersion>
         <TargetFramework Condition="'$(HollowKnightUnity6)' != 'true'">net472</TargetFramework>
         <TargetFramework Condition="'$(HollowKnightUnity6)' == 'true'">netstandard2.1</TargetFramework>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <!--Shortens and anonymizes paths in debug symbols relative to the project directory. Breakpoints will not work, however.-->
-        <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=source</PathMap>
+        <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=source,$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../tooling/player'))=tooling/player</PathMap>
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(HollowKnightUnity6)' == 'true'">
         <DefineConstants>$(DefineConstants);HK_UNITY6</DefineConstants>
     </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="..\tooling\player\ReleaseVersion.cs" Link="Support\ReleaseVersion.cs" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(SeamlessUpdatePin)' != ''">
+        <DefineConstants>$(DefineConstants);SIGNED_NOTICES</DefineConstants>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(SeamlessUpdatePin)' != ''">
+        <Compile Include="..\tooling\player\update\Release.cs" Link="Support\Release.cs" />
+    </ItemGroup>
 
     <!-- Explicit experimental platform selection; these types moved out of Assembly-CSharp. -->
     <ItemGroup Label="Unity6References" Condition="'$(HollowKnightUnity6)' == 'true'">

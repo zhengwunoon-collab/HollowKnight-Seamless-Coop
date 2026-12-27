@@ -159,6 +159,7 @@ internal sealed class ArenaRetry {
                     if (control) Retire(control.FsmVariables.FindFsmGameObject("Zote")?.Value);
                 }
             }
+            entity.RetireDetachedParts(true);
             targets.Unbind(entity);
             entity.Destroy();
             Retire(entity.Object.Client);

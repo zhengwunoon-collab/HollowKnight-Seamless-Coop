@@ -105,6 +105,8 @@ internal sealed class Collect : Form {
         _save.Text = Pick("reportSave");
         _open.Text = Pick("reportFolder");
         _hint.Text = Pick(_busy ? "reportBusy" : _result ?? "reportPrivate");
+        if (!_busy && _result == null && _report?.RepairViews == true)
+            _hint.Text = Pick("reportViewsRepair") + Environment.NewLine + _hint.Text;
         _make.Enabled = _browse.Enabled = _open.Enabled = !_busy;
         _save.Enabled = !_busy && _report != null && _result != "reportSaved";
         _make.BackColor = _report == null ? Color.FromArgb(45, 102, 152) : BackColor;

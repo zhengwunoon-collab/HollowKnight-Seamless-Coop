@@ -604,6 +604,7 @@ internal partial class ClientManager : IClientManager {
         if (_netClient.IsConnected) {
             // Send the server that we are disconnecting
             Logger.Info("Sending PlayerDisconnect packet");
+            _netClient.UpdateManager.TraceSession("leave-sent");
             _netClient.UpdateManager.SetPlayerDisconnect();
 
             InternalDisconnect();
@@ -751,6 +752,8 @@ internal partial class ClientManager : IClientManager {
     /// </summary>
     /// <param name="serverInfo">The server info received from the server.</param>
     private void OnClientConnect(ServerInfo serverInfo) {
+        _netClient.UpdateManager.TraceSession(_retrying ? "rejoined" : _saveManager.IsHostingServer ? "open-host" : "open-guest");
+        var legacyHost = _modSettings.AutoCheckUpdates && PeerRelease.LegacyHost(serverInfo, _autoConnect, _retrying);
         EndReconnect();
         Logger.Info("Received server info from server");
 
@@ -758,6 +761,8 @@ internal partial class ClientManager : IClientManager {
         _serverSettings.SetAllProperties(serverInfo.ServerSettingsUpdate.ServerSettings);
         // Note whether full synchronisation is enabled
         _fullSynchronisation = serverInfo.FullSynchronisation;
+        if (_fullSynchronisation && serverInfo.CurrentSave.SaveData.Remove(PeerRelease.Index, out var peerBuild))
+            UpdateClient.ObservePeer(peerBuild);
         _netClient.UpdateManager.BeginConnection();
         _netClient.UpdateManager.VictoryRevival = _fullSynchronisation && serverInfo.VictoryRevival;
         _netClient.UpdateManager.HornetAdmission = _fullSynchronisation && serverInfo.HornetAdmission;
@@ -810,6 +815,11 @@ internal partial class ClientManager : IClientManager {
 
         // Relay the addon order from the server info to the addon manager
         _addonManager.UpdateNetworkedAddonOrder(serverInfo.AddonOrder);
+
+        // rc.30 accepts only ordinary room chat from a guest. Keep the sender
+        // attribution, explicitly mark the automatic line and never send a URL.
+        if (legacyHost)
+            _netClient.UpdateManager.SetChatMessage(UiManager.Label("legacyPeerBuild", PeerRelease.Local));
 
         if (!_autoConnect) {
             if (_fullSynchronisation) {
@@ -875,6 +885,7 @@ internal partial class ClientManager : IClientManager {
     /// Callback method for when we receive a server disconnect.
     /// </summary>
     private void OnDisconnect(ServerClientDisconnect disconnect) {
+        _netClient.UpdateManager.TraceSession("server-close");
         Logger.Info($"Received ServerClientDisconnect, reason: {disconnect.Reason}");
 
         if (disconnect.Reason == DisconnectReason.Banned) {
@@ -918,6 +929,7 @@ internal partial class ClientManager : IClientManager {
     /// <param name="playerDisconnect">The ClientPlayerDisconnect packet data.</param>
     private void OnPlayerDisconnect(ClientPlayerDisconnect playerDisconnect) {
         var id = playerDisconnect.Id;
+        _netClient.UpdateManager.TraceSession(playerDisconnect.TimedOut ? "lost-notice" : "left-notice", id);
         var username = playerDisconnect.Username;
 
         Logger.Info($"Received PlayerDisconnect data for ID: {id}, timed out: {playerDisconnect.TimedOut}");
@@ -1013,7 +1025,7 @@ internal partial class ClientManager : IClientManager {
 
             // Whether there were players in the scene or not, we have now determined whether
             // we are the scene host
-            _entityManager.Boss.Confirm(bootstrap.Encounter);
+            _entityManager.Boss.Confirm(bootstrap.Encounter, !initial && bootstrap.Transfer);
             if (_netClient.UpdateManager.BossRetry && BossRoster.SupportsAdmission(_lastScene)) _entityManager.Boss.Observe(bootstrap.Encounter, initial && !bootstrap.SceneHost);
             _entityManager.Arena?.Bootstrap(bootstrap.Encounter, initial, bootstrap.SceneHost);
             if (bootstrap.Transfer && bootstrap.SceneHost && !_entityManager.IsSceneHost) {
@@ -1232,7 +1244,7 @@ internal partial class ClientManager : IClientManager {
                     _entityManager.PresentGlade(true);
                 break;
             case EncounterProgress encounter:
-                _entityManager.Boss.Confirm(encounter);
+                _entityManager.Boss.Confirm(encounter, !loadingHistory);
                 if (_netClient.UpdateManager.BossRetry && BossRoster.SupportsAdmission(_lastScene)) _entityManager.Boss.Observe(encounter);
                 _entityManager.Arena?.Receive(encounter);
                 break;
@@ -1557,6 +1569,10 @@ internal partial class ClientManager : IClientManager {
             return;
         }
 
+        if (saveUpdate.SaveDataIndex == PeerRelease.Index) {
+            UpdateClient.ObservePeer(saveUpdate.Value);
+            return;
+        }
         if (saveUpdate.SaveDataIndex == RoomFrame.Index) {
             _saveManager.Progress.Receive(saveUpdate.Value);
             return;
@@ -1591,6 +1607,7 @@ internal partial class ClientManager : IClientManager {
         }
 
         // Send a disconnect packet before exiting the application
+        _netClient.UpdateManager.TraceSession("app-quit");
         Logger.Debug("Sending PlayerDisconnect packet");
         _netClient.UpdateManager.SetPlayerDisconnect();
         _netClient.Disconnect();

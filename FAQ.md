@@ -2,13 +2,21 @@
 
 [Back to the guide](README.md) · [中文](FAQ.zh-CN.md)
 
-## Already on GitHub rc.29?
+## Already on GitHub rc.30?
 
 On the title screen, choose **Seamless Co-op → Mod updates → Download update → Quit and install**. If unavailable, use the [full Setup ZIP](README.md#install-or-update).
 
-## Still on a private rc.28 build?
+## Still on a private build?
 
 If you played a private build, download the public Setup ZIP, run `Setup.exe` and choose **Update**.
+
+## Disconnected when someone picked up Shade Cloak?
+
+Have everyone save a report with `Diagnostics.exe` right away. Record the time, who picked it up, who disconnected first and how you connected. Keep saves, raw logs and room codes private.
+
+## Spectator scenery missing and diagnostics report an empty or missing index?
+
+Verify the game files in Steam. Extract the latest full Setup ZIP and run `Setup.exe` to update or repair.
 
 ## Rejoined as a new character?
 

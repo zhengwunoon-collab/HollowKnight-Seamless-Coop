@@ -49,7 +49,7 @@ internal abstract class EntityComponent {
     /// </summary>
     /// <param name="data">The data to send.</param>
     protected void SendData(EntityNetworkData data) {
-        _netClient.UpdateManager.AddEntityData(_entityId, data);
+        _netClient.UpdateManager.AddEntityData(_entityId, data, _netClient.ShadeRecovery);
     }
 
     /// <summary>

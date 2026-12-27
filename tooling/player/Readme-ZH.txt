@@ -5,8 +5,8 @@ Windows 版 Steam 玩家请用 Setup 包
 1. 关闭游戏和模组管理器。等待 Steam 云显示已同步。若有冲突，请保留两份数据并暂缓安装。可以继续用现在的 Windows 账户和原版存档，不用关闭云同步。
 2. 核对来源与压缩包哈希。将全部内容解压到游戏目录以外的本地文件夹。请勿从压缩包内运行。需要 Windows x64 和 .NET Framework 4.7.2 或更高版本。
 3. 在标准包根目录双击 Setup.exe，选择“简体中文”。检查自动找到的目录。若没有找到，点击“浏览”，选择 Steam 中“管理 → 浏览本地文件”打开的 Hollow Knight 文件夹。
-4. 点击“安装”。已经用 Setup 安装过的玩家，在原目录点“更新”。首次安装和更新时，会用本机文件生成场景索引，可能需要几分钟。无需下载或分享游戏美术。
-GitHub 版 rc.29 可从标题画面更新。遇到 Mono.Cecil.dll 冲突或需要新版独立工具，请下载完整安装包。核对列表后再确认备份并替换。
+4. 点击“安装”。已经用 Setup 安装过的玩家，在原目录点“更新”。首次安装会用本机文件生成观战画面，可能需要几分钟。更新会复用有效的索引。Build/Reader 仅供安装时使用，无需另装 Python。
+如需修复缺失的模组文件，重新解压完整安装包，选原目录点“更新”。如提示替换依赖文件，核对列表后再确认备份并替换。
 5. 打开 Steam 库，点“开始游戏”。在标题画面左上角确认版本为 @VERSION。无需执行命令或设置启动选项。
 
 从 rc.24 升级
@@ -64,4 +64,4 @@ IP 直连
 先将整个手动包解压到游戏目录以外。运行 Platform\Setup.exe，点“准备环境”。成功后仅把同级的 SeamlessCoop 文件夹复制到游戏的 hollow_knight_Data\Managed\Mods 下，必要时新建 Mods。确认最终位置为 Mods\SeamlessCoop\HKMP.dll，再从 Steam 启动。不要把整个压缩包拖进管理器。手动包同样需要隔离版 API，不能只向普通 API 投放 DLL。以后也用 Platform\Setup.exe 更新或卸载。安装被中断时，先保留备份和现场，勿启动游戏。
 
 许可与开发
-保留 LICENSE、THIRD_PARTY.md、docs/licenses、tooling/repacker 及 Source.zip。HKMP 和 SSMP 使用 LGPL 2.1 或更新版本。HKMultiplayerMOD 适配部分按 MIT 署名。安装器从自己的 Steam 游戏在本地生成适配程序集，不分发游戏本体。源码包内附构建说明。
+保留 LICENSE、THIRD_PARTY.md、docs/licenses、tooling/repacker 及随包源码（GitHub 的 Source.zip 或 Nexus 的 Source 文件夹）。HKMP 和 SSMP 使用 LGPL 2.1 或更新版本。HKMultiplayerMOD 适配部分按 MIT 署名。安装器从自己的 Steam 游戏在本地生成适配程序集，不分发游戏本体。源码包内附构建说明。

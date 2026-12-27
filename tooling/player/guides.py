@@ -46,7 +46,7 @@ def render():
                     '↑←→↓', ('signalRally', 'signalHeal', 'signalAttack', 'signalQuestion')), 1)
             ) + '\n' + text('pad'),
             text('combat'), text('skin') + '\n' + r'hollow_knight_Data\Managed\Mods\SeamlessCoop\CustomKnight',
-            text('skinShare'), 'LICENSE · THIRD_PARTY.md · Source.zip'
+            text('skinShare'), 'LICENSE · THIRD_PARTY.md · Source.zip (GitHub) · Source/ (Nexus)'
         ])
         checklist = document([title, text('test'), text('collect')] + [
             f'□ {i:02}  {scenario}    ' + text(f't{i:02}') for i, scenario in enumerate(STEPS, 1)

@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -39,7 +39,9 @@ internal class DtlsServer {
     /// <summary>
     /// The server datagram transport that provides networking to the DTLS server.
     /// </summary>
-    private ServerDatagramTransport _currentDatagramTransport;
+    private volatile ServerDatagramTransport _currentDatagramTransport;
+    private Thread _acceptThread;
+    private Thread _socketThread;
 
     /// <summary>
     /// Token source for cancellation tokens for the accept and receive loop tasks.
@@ -50,7 +52,7 @@ internal class DtlsServer {
     /// Dictionary mapping IP endpoints to DTLS server client instances. This keeps track of individual clients
     /// connected to the server and their respective objects.
     /// </summary>
-    private readonly Dictionary<IPEndPoint, DtlsServerClient> _dtlsClients;
+    private readonly ConcurrentDictionary<IPEndPoint, DtlsServerClient> _dtlsClients = new();
 
     /// <summary>
     /// Event that is called when data is received from the given DTLS server client.
@@ -61,10 +63,6 @@ internal class DtlsServer {
     /// The port that the server is started on.
     /// </summary>
     private int _port;
-
-    public DtlsServer() {
-        _dtlsClients = new Dictionary<IPEndPoint, DtlsServerClient>();
-    }
 
     /// <summary>
     /// Start the DTLS server on the given port.
@@ -81,8 +79,12 @@ internal class DtlsServer {
         _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         _socket.Bind(new IPEndPoint(IPAddress.Any, _port));
 
-        new Thread(() => AcceptLoop(_cancellationTokenSource.Token)).Start();
-        new Thread(() => SocketReceiveLoop(_cancellationTokenSource.Token)).Start();
+        var token = _cancellationTokenSource.Token;
+        _currentDatagramTransport = new ServerDatagramTransport(_socket);
+        _acceptThread = new Thread(() => AcceptLoop(token));
+        _socketThread = new Thread(() => SocketReceiveLoop(token));
+        _acceptThread.Start();
+        _socketThread.Start();
     }
 
     /// <summary>
@@ -90,21 +92,20 @@ internal class DtlsServer {
     /// </summary>
     public void Stop() {
         _cancellationTokenSource?.Cancel();
+        // Start reuses the server. Finish both producers before replacing session fields.
+        _acceptThread?.Join();
+        _acceptThread = null;
+
+        _socket?.Close();
+        _socketThread?.Join();
+        _socketThread = null;
+        _socket = null;
         _cancellationTokenSource?.Dispose();
         _cancellationTokenSource = null;
 
-        _currentDatagramTransport?.Close();
-
-        _tlsServer?.Cancel();
-
-        _socket?.Close();
-        _socket = null;
-
-        foreach (var dtlsServerClient in _dtlsClients.Values) {
-            InternalDisconnectClient(dtlsServerClient);
+        foreach (var pair in _dtlsClients) {
+            if (_dtlsClients.TryRemove(pair.Key, out var client)) InternalDisconnectClient(client);
         }
-
-        _dtlsClients.Clear();
     }
 
     /// <summary>
@@ -112,12 +113,10 @@ internal class DtlsServer {
     /// </summary>
     /// <param name="endPoint">The IP endpoint of the client.</param>
     public void DisconnectClient(IPEndPoint endPoint) {
-        if (!_dtlsClients.TryGetValue(endPoint, out var dtlsServerClient)) {
+        if (!_dtlsClients.TryRemove(endPoint, out var dtlsServerClient)) {
             Logger.Warn("Could not find DtlsServerClient to disconnect");
             return;
         }
-
-        _dtlsClients.Remove(endPoint);
 
         InternalDisconnectClient(dtlsServerClient);
     }
@@ -152,13 +151,16 @@ internal class DtlsServer {
                     SocketFlags.None,
                     ref endPoint
                 );
-            } catch (SocketException e) when (e.SocketErrorCode == SocketError.Interrupted) {
+            } catch (ObjectDisposedException) when (cancellationToken.IsCancellationRequested) {
+                break;
+            } catch (SocketException e) when (e.SocketErrorCode == SocketError.Interrupted || cancellationToken.IsCancellationRequested) {
                 // SocketError Interrupted happens when the socket is closed during the receive call
                 // We close the socket when the server is stopped, thus this exception is expected, so we simply break
                 break;
             } catch (SocketException e) {
                 Logger.Error(
                     $"UDP Socket exception, ErrorCode: {e.ErrorCode}, Socket ErrorCode: {e.SocketErrorCode}, Exception:\n{e}");
+                continue;
             }
 
             if (cancellationToken.IsCancellationRequested) {
@@ -188,17 +190,13 @@ internal class DtlsServer {
     /// <param name="cancellationToken">The cancellation token to cancel the loop.</param>
     private void AcceptLoop(CancellationToken cancellationToken) {
         var serverProtocol = _serverProtocol;
-        ServerDatagramTransport datagramTransport = null;
-
         while (!cancellationToken.IsCancellationRequested) {
-            Logger.Debug("Creating new ServerDatagramTransport for handling new connection");
-
-            datagramTransport = new ServerDatagramTransport(_socket);
-            _currentDatagramTransport = datagramTransport;
-
+            var datagramTransport = _currentDatagramTransport;
             DtlsTransport dtlsTransport;
             try {
-                dtlsTransport = serverProtocol.Accept(_tlsServer, datagramTransport);
+                using (cancellationToken.Register(datagramTransport.CancelHandshake)) {
+                    dtlsTransport = serverProtocol.Accept(_tlsServer, datagramTransport);
+                }
             } catch (TlsFatalAlert e) when (e.AlertDescription == AlertDescription.user_canceled) {
                 break;
             } catch (IOException e) {
@@ -207,17 +205,13 @@ internal class DtlsServer {
             }
 
             if (cancellationToken.IsCancellationRequested) {
+                dtlsTransport.Close();
                 break;
             }
 
             var endPoint = datagramTransport.IPEndPoint;
 
             Logger.Debug($"Accepted DTLS connection on socket, endpoint: {endPoint}");
-
-            if (_dtlsClients.ContainsKey(endPoint)) {
-                Logger.Error($"DtlsClient with endpoint ({endPoint}) already exists, cannot add");
-                continue;
-            }
 
             var dtlsServerClient = new DtlsServerClient {
                 DtlsTransport = dtlsTransport,
@@ -226,16 +220,19 @@ internal class DtlsServer {
                 ReceiveLoopTokenSource = new CancellationTokenSource()
             };
 
-            _dtlsClients.Add(endPoint, dtlsServerClient);
+            var clientToken = dtlsServerClient.ReceiveLoopTokenSource.Token;
+            if (!_dtlsClients.TryAdd(endPoint, dtlsServerClient)) {
+                Logger.Error($"DtlsClient with endpoint ({endPoint}) already exists, cannot add");
+                InternalDisconnectClient(dtlsServerClient);
+            } else {
+                Logger.Debug("Starting receive loop for client");
+                new Thread(() => ClientReceiveLoop(dtlsServerClient, clientToken)).Start();
+            }
 
-            Logger.Debug("Starting receive loop for client");
-            new Thread(() => ClientReceiveLoop(
-                dtlsServerClient,
-                dtlsServerClient.ReceiveLoopTokenSource.Token
-            )).Start();
+            _currentDatagramTransport = new ServerDatagramTransport(_socket);
         }
 
-        datagramTransport?.Dispose();
+        _currentDatagramTransport.Dispose();
     }
 
     /// <summary>
@@ -260,7 +257,7 @@ internal class DtlsServer {
                 continue;
             }
 
-            if (numReceived <= 0) {
+            if (numReceived <= 0 || cancellationToken.IsCancellationRequested) {
                 continue;
             }
 

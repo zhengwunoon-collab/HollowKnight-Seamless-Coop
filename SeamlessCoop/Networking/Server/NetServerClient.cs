@@ -57,6 +57,7 @@ internal class NetServerClient {
     public readonly IPEndPoint EndPoint;
     internal SteamEncryptedTransportClient Steam;
     internal byte[] SteamLeftover;
+    internal bool SegmentsOffered;
 
     /// <summary>
     /// Construct the client with the given DTLS transport and endpoint.
