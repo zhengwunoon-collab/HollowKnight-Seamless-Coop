@@ -1,6 +1,8 @@
 """Build the public download links and counters from GitHub's published metadata."""
 import argparse
+import base64
 import datetime
+import hashlib
 import html
 import json
 import os
@@ -13,6 +15,9 @@ REPO = 'zhengwunoon-collab/HollowKnight-Seamless-Coop'
 WEB = 'https://github.com/' + REPO
 API = 'https://api.github.com/repos/' + REPO
 SITE = 'https://zhengwunoon-collab.github.io/HollowKnight-Seamless-Coop/'
+INDEX = 'Update-release.signed'
+UPDATE_FILES = {INDEX, 'Update-HKMP.bin', 'Update-BouncyCastle.Cryptography.bin'}
+INDEX_LIMIT = 65536 + 88
 # Public release grammar and ordering from ReleaseVersion.Compare and Update.Newest.
 NUMBER = r'(0|[1-9][0-9]*)'
 TAG = re.compile(rf'v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-rc\.{NUMBER})?')
@@ -62,13 +67,53 @@ def snapshot(rows, stars):
                      if a['state'] == 'uploaded' and a['size'] > 0}
         versions[key] = dict(version=tag[1:], **{kind: available.get(names[kind], 0)
                                                for kind in ('setup', 'manual')},
-                             complete=all(n in available for n in names.values()))
+                             complete=all(n in available for n in names.values()),
+                             signed=UPDATE_FILES <= available.keys())
     ordered = [versions[k] for k in sorted(versions, reverse=True)]
     current = next((r for r in ordered if r['complete']), None)
     if current is None:
         raise ValueError('No complete public release. Keep the previous deployment.')
     return {'version': current['version'], 'stars': int(stars), 'releases': ordered,
             'downloads': sum(r['setup'] + r['manual'] for r in ordered)}
+
+
+def signed_index(version):
+    # Public bytes only. Never forward an API token to a release asset.
+    url = f'{WEB}/releases/download/v{version}/{INDEX}'
+    with urllib.request.urlopen(url, timeout=15) as response:
+        return response.read(INDEX_LIMIT + 1)
+
+
+def notices(data, rows, fetch=signed_index):
+    """Copy the original signed metadata, never binaries, URLs or a re-signed index."""
+    result = {}
+    for item in data['releases']:
+        if not item['complete']:
+            continue
+        version = item['version']
+        track = 'preview' if '-rc.' in version else 'stable'
+        if track in result:
+            continue
+        row = next(r for r in rows if r['tag_name'] == 'v' + version and not r['draft'] and r['published_at'])
+        assets = {a['name']: a for a in row['assets'] if a['state'] == 'uploaded' and a['size'] > 0}
+        if item['signed']:
+            payload = fetch(version)
+            index = assets[INDEX]
+            digest = index.get('digest')
+            lines = payload[88:].split(b'\n')
+            if (not 88 < len(payload) <= INDEX_LIMIT or len(payload) != index['size'] or
+                    len(base64.b64decode(payload[:88], validate=True)) != 64 or
+                    digest and digest != 'sha256:' + hashlib.sha256(payload).hexdigest() or
+                    len(lines) != 19 or lines[2:4] != [track.encode(), version.encode()]):
+                raise ValueError('Unexpected public signed update metadata')
+            result[track] = payload
+        else:
+            # Do not point clients at a superseded version if the newest is Setup-only.
+            result[track] = None
+        if track == 'stable':
+            result.setdefault('preview', result[track])
+            break
+    return {k: v for k, v in result.items() if v}
 
 
 def badge(label, value, color):
@@ -176,7 +221,19 @@ def main():
                     return
         except (OSError, ValueError):
             pass  # An unavailable previous snapshot should not prevent a fresh deployment.
+    # A transient asset failure must not hold the Setup links on an old release.
+    # Mark this snapshot incomplete so even unchanged counts retry on the next run.
+    try:
+        indexes = notices(data, rows)
+    except (OSError, ValueError):
+        print('::warning::Signed notice unavailable. Retry on the next site refresh.')
+        data['notice_retry'] = True
+        indexes = {}
     render(data, opts.directory)
+    for channel, payload in indexes.items():
+        target = opts.directory / 'updates' / channel
+        target.mkdir(parents=True, exist_ok=True)
+        (target / 'release.signed').write_bytes(payload)
 
 
 if __name__ == '__main__':
