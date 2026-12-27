@@ -46,11 +46,12 @@ internal sealed class Installer {
     private string Target(string name) => Path.Combine(_managed, name);
     private string Original(string name) => Path.Combine(_backup, name);
     private string Previous(string name) => Original("previous-" + name);
+    internal Action PreparingViews { get; set; }
     internal Func<string, bool> ConfirmReplacement { get; set; }
     internal bool Installed => File.Exists(_receipt);
-    internal bool PrepareOnly => _plan.manual && !Installed;
+    internal bool PrepareOnly { get; private set; }
 
-    private static IEnumerable<string> Files(string dir) {
+    internal static IEnumerable<string> Files(string dir) {
         CheckPath(dir);
         if (!Directory.Exists(dir)) yield break;
         foreach (var file in Directory.GetFiles(dir)) {
@@ -146,6 +147,8 @@ internal sealed class Installer {
         if (wasRecovering) RemoveEmpty();
         var before = Inventory();
         var installed = Installed;
+        // Recovery can undo an interrupted first install or removal.
+        PrepareOnly = _plan.manual && !installed;
         if (!installed && (remove || Directory.Exists(_backup))) throw new Failure("receipt");
         var json = new JavaScriptSerializer();
         var originals = new Dictionary<string, string>();
@@ -156,7 +159,7 @@ internal sealed class Installer {
             foreach (var pair in previous) originals[Previous(pair.Key)] = pair.Value;
             var old = json.Deserialize<Dictionary<string, string>>(File.ReadAllText(_receipt));
             if (old == null) throw new Failure("receipt");
-            if (old.ContainsKey(updater) && !names.Contains(updater) && !remove) throw new Failure("receipt");
+            if (old.ContainsKey(updater) && !names.Contains(updater) && !remove) throw new Failure("switchChannel");
             if (!old.ContainsKey(updater)) names.Remove(updater);
             else names.Add(updater);
             if (old.ContainsKey(PlatformBuild.Views)) names.Add(PlatformBuild.Views);
@@ -170,9 +173,13 @@ internal sealed class Installer {
             foreach (var name in names) {
                 var file = Target(name);
                 CheckPath(file);
-                if (!File.Exists(file) && (name.StartsWith(PlatformBuild.ModDir) ||
-                    !remove && name != Core && name != Lang && name != PlatformBuild.Views)) continue;
-                if (!File.Exists(file)) throw new Failure("changed", name);
+                if (!File.Exists(file)) {
+                    // Only the same build can prove a repair is not a downgrade without the DLL.
+                    if (name == Core || name == Lang || Directory.Exists(file) ||
+                        !remove && name == PlatformBuild.ModDir + "HKMP.dll" && old[name] != _plan.files["Mod/HKMP.dll"])
+                        throw new Failure("changed", name);
+                    continue;
+                }
                 var digest = Sha256(file);
                 // Steam verification can put the exact stock assemblies back.
                 var stock = (name == Core || name == Lang) && digest == _plan.vanilla[name];
@@ -217,7 +224,7 @@ internal sealed class Installer {
         Directory.CreateDirectory(work);
         try {
             var files = remove ? null : PlatformBuild.Prepare(_package, _plan, work,
-                name => installed && (name == Core || name == Lang) ? Original(name) : Target(name));
+                name => installed && (name == Core || name == Lang) ? Original(name) : Target(name), PreparingViews);
             if (!remove && !names.SetEquals(files.Keys)) throw new Failure("payload");
             if (!installed && previous.Count > 0) {
                 var different = previous.Keys.Where(n => previous[n] != Sha256(files[n])).OrderBy(n => n).ToArray();
@@ -244,11 +251,9 @@ internal sealed class Installer {
                     Replace(previousRecord, record);
                 }
             }
-            bool Pending(string name) => name.StartsWith(PlatformBuild.ModDir) &&
-                (PrepareOnly || (remove && !File.Exists(Target(name))));
             // Enable the redirected assembly last. Restore the stock entry point first.
             foreach (var name in names.OrderBy(n => n == Core ? (remove ? -1 : 1) : 0)) {
-                if (Pending(name)) continue;
+                if (PrepareOnly && name.StartsWith(PlatformBuild.ModDir)) continue;
                 Replace(Target(name), !remove ? files[name] : name == Core || name == Lang ? Original(name) :
                     previous.ContainsKey(name) ? Previous(name) : null);
             }

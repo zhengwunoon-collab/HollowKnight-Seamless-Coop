@@ -20,6 +20,8 @@ internal class ServerPlayerData : IServerPlayer {
     internal ushort? NpcDeparture;
     internal readonly System.Collections.Generic.HashSet<byte> PaidTolls = new();
     internal bool MatchOffered;
+    internal string ProductVersion;
+    internal string PendingReleaseNotice;
     internal bool RoomViewOffered;
     internal uint LastRoomQuery;
     internal uint LastStoryRequest;

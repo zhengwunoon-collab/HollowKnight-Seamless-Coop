@@ -15,6 +15,7 @@ internal sealed partial class BossSpectator {
     private PlayMakerFSM[] _chains;
     private int? _chainHistory;
     private PlayMakerFSM _climbDetector;
+    private GameObject _openingPlatforms;
     private Component.HazardRespawnComponent _ascent;
     private bool _carryingDeath;
     internal bool EndingOffered { get; set; }
@@ -82,6 +83,7 @@ internal sealed partial class BossSpectator {
         _content = scene;
         _singleRoom = scene.name;
         _starter = intro;
+        _openingPlatforms = scene.name == Finale.Dream ? intro.FsmVariables.FindFsmGameObject("Plats Init")?.Value : null;
         _combat = actor;
         if (core) {
             // HKMultiplayerMOD FsmStateSync.IsHollowKnightChain (MIT).
@@ -188,9 +190,26 @@ internal sealed partial class BossSpectator {
         if (!host) _combat.SetState(FinalImpact);
     }
 
+    // Promotion restores Control without its one-shot actions. Once both
+    // originals are live, resume the absolute pit tween and arm the detector.
+    // The new roster can arrive later. Only a real entrant can trigger RISE.
+    internal void ResumeRadianceRise() {
+        if (_singleRoom is not (Finale.Dream or "GG_Radiance") || _finished || _attempt?.Activated == true ||
+            !_combat || !_combat.isActiveAndEnabled) return;
+        _ascent?.RestoreRiseZones();
+        if (_combat.ActiveStateName != "Abyss Up" ||
+            !_climbDetector || _climbDetector.gameObject.activeSelf) return;
+        foreach (var action in _combat.Fsm.ActiveState.Actions)
+            if (action.Enabled && action is iTweenMoveTo or ActivateGameObject) action.OnEnter();
+    }
+
     // Both ascents use the same physical detector and the same irreversible
     // nail trigger. The rest of either ending runs on each participant's FSM.
     private bool UpdateRadiance(bool host) {
+        if (_ascent is { ArrivalPending: true } && _starter &&
+            _starter.ActiveStateName is "Battle Start" or "Refight" &&
+            ActiveAttempt && _client.UpdateManager.Admitted)
+            _ascent.FinishArrival(!DeadFinalist && !_carryingDeath);
         if (host && _climbDetector && _climbDetector.ActiveStateName == "State 1" &&
             _combat.ActiveStateName == "Abyss Up" && ActiveAttempt) {
             var box = _climbDetector.GetComponent<Collider2D>();
@@ -223,6 +242,15 @@ internal sealed partial class BossSpectator {
         if (!hero || global::GameManager.instance.IsInSceneTransition) return;
         var core = _singleRoom == Finale.Core;
         var state = _starter.ActiveStateName;
+        // Setup can broadcast APPEAR while the platform originals are disabled
+        // awaiting room authority. Only the initial approach is needed here.
+        if (host && _openingPlatforms && state == "Setup" && !ActiveAttempt) {
+            foreach (var platform in _openingPlatforms.GetComponentsInChildren<PlayMakerFSM>()) {
+                if (platform.FsmName == "radiant_plat" && platform.ActiveStateName == "Out")
+                    platform.SendEvent("APPEAR");
+            }
+            _openingPlatforms = null;
+        }
         if (core && state == "Idle") UpdateChains(host);
         var waiting = core ? state is "Idle" or "Revisit" : state == "Setup";
         var started = core ? state is "Free Pause" or "Roar Antic" or "Roar" or "Fight Start" :

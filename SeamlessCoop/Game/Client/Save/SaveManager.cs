@@ -33,6 +33,7 @@ internal partial class SaveManager {
     /// The net client instance to send save updates.
     /// </summary>
     private readonly NetClient _netClient;
+    private bool _watchCloak;
     internal readonly ProgressCheck Progress = new();
 
     /// <summary>
@@ -399,6 +400,7 @@ internal partial class SaveManager {
     private bool _closedFlower;
 
     internal void ResetLastPlayerData() {
+        _watchCloak = false;
         _closedFlower = false;
         _bsdCompHashes.Clear();
         _bsCompHashes.Clear();
@@ -439,6 +441,14 @@ internal partial class SaveManager {
     /// Update hook to check for changes in the PlayerData instance.
     /// </summary>
     private void OnUpdatePlayerData() {
+        if (_watchCloak) {
+            var hero = HeroController.instance;
+            var interrupted = !hero || hero.cState.dead || SceneUtil.GetCurrentSceneName() != "Abyss_10";
+            if (interrupted || !hero.controlReqlinquished) {
+                _watchCloak = false;
+                _netClient.UpdateManager.TraceSession(interrupted ? "cloak-interrupted" : "cloak-control");
+            }
+        }
         var pd = PlayerData.instance;
         if (_lastPlayerData == null) {
             return;
@@ -509,6 +519,11 @@ internal partial class SaveManager {
         Logger.Debug($"PlayerData value changed from: {lastValue} to {currentValue}");
 
         field.SetValue(_lastPlayerData, currentValue);
+        if (currentValue is true && field.Name == nameof(PlayerData.hasShadowDash) &&
+            SceneUtil.GetCurrentSceneName() == "Abyss_10") {
+            _netClient.UpdateManager.TraceSession(IsHostingServer ? "cloak-host" : "cloak-guest");
+            _watchCloak = HeroController.instance && HeroController.instance.controlReqlinquished;
+        }
 
         // Bootstrap and incoming save updates have already set both copies.
         // Only a new spell level earned in this campaign repairs its shortcut.
@@ -658,7 +673,13 @@ internal partial class SaveManager {
             var vinePlatform = itemObject.GetComponent<VinePlatform>();
             if (vinePlatform) {
                 getCurrentBoolFunc = () => ReflectionHelper.GetField<VinePlatform, bool>(vinePlatform, "activated");
-                setCurrentBoolAction = value => ReflectionHelper.SetField(vinePlatform, "activated", value);
+                // HKMultiplayerMOD BreakableSync uses the native Cut. The landing
+                // owns activated. Setting it on receipt would skip acid settling.
+                setCurrentBoolAction = value => {
+                    if (!value || !vinePlatform || getCurrentBoolFunc()) return;
+                    var vine = vinePlatform.GetComponentInChildren<VinePlatformCut>();
+                    if (vine && !ReflectionHelper.GetField<VinePlatformCut, bool>(vine, "activated")) vine.Cut();
+                };
             }
 
             var breakable = itemObject.GetComponent<Breakable>();
@@ -1187,6 +1208,7 @@ internal partial class SaveManager {
                 if (value is [1] && !PlayerData.instance.GetBoolInternal(flag)) {
                     PlayerData.instance.SetBoolInternal(flag, true);
                     _lastPlayerData?.SetBoolInternal(flag, true);
+                    if (flag == "openedWaterwaysManhole") _saveChanges.QueueStoryPresentation(flag);
                     Doors.Committed(flag);
                 }
                 return;
@@ -1335,6 +1357,12 @@ internal partial class SaveManager {
                     if (!decodedBool || pd.GetBoolInternal(name)) return;
                     _saveChanges.QueueStoryPresentation(name);
                 }
+                // Recheck one-shot readers even if this is a reconnect
+                // snapshot in an already loaded downstream room.
+                if (decodedBool && !pd.GetBoolInternal(name) &&
+                    name is "city2_sewerDoor" or "deepnest26b_switch" or "shamanPillar" or
+                        "brokenMageWindow" or "openedWaterwaysManhole")
+                    _saveChanges.QueueStoryPresentation(name);
                 _lastPlayerData?.SetBoolInternal(name, decodedBool);
                 pd.SetBoolInternal(name, decodedBool);
             } else if (decodedObject is float decodedFloat) {

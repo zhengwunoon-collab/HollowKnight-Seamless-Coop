@@ -33,13 +33,13 @@ Play the original **Hollow Knight** with up to six Knights. Split up to explore,
 
 Everyone needs their own copy of **Steam Hollow Knight 1.5.12620**, Windows x64, .NET Framework 4.7.2 or newer and the same mod version.
 
-**rc.30** fixes a timeout that could disconnect a guest after the connection had already recovered. [See what changed](CHANGELOG.md)
+**rc.35** improves Shade recovery, the Radiance climb, room synchronization and disconnect diagnostics. [See what changed](CHANGELOG.md)
 
 ## Install or update
 
-**Already on GitHub rc.29?** At the title screen, open **Seamless Co-op → Mod updates → Download update**, then **Quit and install**. No save needs to be loaded. Back up your profiles first and update the whole group.
+**Already on GitHub rc.30?** At the title screen, open **Seamless Co-op → Mod updates → Download update**, then **Quit and install**. No save needs to be loaded. Back up your profiles first and update the whole group.
 
-**Played a private rc.28 build?** Download the full ZIP above, run `Setup.exe` and choose **Update** in the same game folder.
+**Played a private build with the same version number?** Download the full ZIP above, run `Setup.exe` and choose **Update** in the same game folder.
 
 **Use the full Setup ZIP** for a first install, rc.24, offline updates or installation conflicts. Download it also if you need the new standalone `Setup.exe` or `Diagnostics.exe`. In-game updates leave the extracted tools unchanged.
 

@@ -42,6 +42,35 @@ internal class HazardRespawnComponent : EntityComponent {
     internal bool CanRaise => !IsControlled && _highestRespawn < _steps.Count &&
         _ascendRespawnsObject.activeInHierarchy;
 
+    // Control.Init deactivates this sibling on promotion and late entry.
+    // Restore the replicated parent before a new owner can publish that reset.
+    // Advance already disabled the crossed volumes. Never replay their Set.
+    internal void RestoreRiseZones() {
+        if (_lastActiveAscendsRespawns && _ascendRespawnsObject &&
+            !_ascendRespawnsObject.activeSelf) _ascendRespawnsObject.SetActive(true);
+    }
+
+    // Only an initial occupied-room snapshot can arm this. A promotion or
+    // another Knight reaching a new step must never move an existing climber.
+    internal bool ArrivalPending { get; private set; }
+    internal void PrepareArrival() => ArrivalPending = _highestRespawn > 0 && _lastActiveAscendsRespawns;
+
+    internal void FinishArrival(bool living) {
+        ArrivalPending = false;
+        RestoreRiseZones();
+        var hero = HeroController.instance;
+        if (!living || !hero || hero.cState.dead || !_lastActiveAscendsRespawns) return;
+        // Native entry sets the ground-floor marker after the snapshot. Use
+        // the actual shared checkpoint only for a Knight left below the climb.
+        var marker = _steps[_highestRespawn - 1].Marker;
+        FollowAbyssRaise(marker);
+        var point = hero.transform.position;
+        if (point.y >= _steps[0].Marker.position.y) return;
+        hero.transform.position = new Vector3(marker.position.x, marker.position.y, point.z);
+        hero.GetComponent<Rigidbody2D>().velocity = Vector2.zero;
+        global::GameManager.instance.cameraCtrl.PositionToHero(true);
+    }
+
     internal void ObserveClimber(Collider2D body) {
         for (var i = _steps.Count - 1; i >= Mathf.Max(0, _highestRespawn); i--) {
             var (raise, area, _) = _steps[i];

@@ -883,7 +883,11 @@ internal class PacketManager {
     // Both transports send one length-prefixed update, split only at the MTU.
     // Never fill a lost tail from part of the next update. Leave retransmission
     // to the normal sequence/ack path and resume on a valid new boundary.
-    public static List<Packet> HandleReceivedData(byte[] buffer, int numReceived, ref byte[] leftoverData) {
+    public static List<Packet> HandleReceivedData(byte[] buffer, int numReceived, ref byte[] leftoverData,
+        UdpSegments segments = null) {
+        if (segments != null && leftoverData == null && numReceived >= 2 && numReceived <= buffer.Length &&
+            buffer[0] == 0 && buffer[1] == 0)
+            return segments.Receive(buffer, numReceived) is { } update ? new() { update } : new();
         var pending = leftoverData;
         leftoverData = null;
         if (!SteamFrame.ValidSegment(buffer, numReceived, pending)) {

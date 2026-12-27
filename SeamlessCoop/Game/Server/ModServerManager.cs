@@ -3,6 +3,7 @@ using Hkmp.Game.Command.Server;
 using Hkmp.Game.Server.Save;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Packet;
+using Hkmp.Networking.Packet.Data;
 using Hkmp.Networking.Server;
 using Hkmp.Ui;
 using Modding;
@@ -100,6 +101,9 @@ internal class ModServerManager : ServerManager {
     /// <param name="fullSynchronisation">Whether full synchronisation is enabled.</param>
     private void OnRequestServerStartHost(int port, bool fullSynchronisation) {
         _managedCampaign = fullSynchronisation && CampaignFiles.Hosting;
+        // Resolve the sender's language on the game thread, before network callbacks.
+        LegacyGuestNotice = _managedCampaign && _modSettings.AutoCheckUpdates && PeerRelease.Offer != null
+            ? UiManager.Label("legacyPeerBuild", PeerRelease.Local) : null;
         if (_managedCampaign) {
             var record = _uiManager.SelectedCampaign;
             AllowMatchHost = record?.AllowMatchHost == true;

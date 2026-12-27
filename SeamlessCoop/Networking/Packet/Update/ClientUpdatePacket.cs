@@ -38,7 +38,7 @@ internal class ClientUpdatePacket : UpdatePacket<ClientUpdatePacketId> {
             case ClientUpdatePacketId.ReliableEntityUpdate:
                 return new PacketDataCollection<ReliableEntityUpdate>();
             case ClientUpdatePacketId.RoomBootstrap:
-                return new PacketDataCollection<RoomBootstrap>();
+                return new RoomBootstrapBatch();
             case ClientUpdatePacketId.PlayerDeath:
                 return new PacketDataCollection<GenericClientData>();
             case ClientUpdatePacketId.SpawnBaseline:

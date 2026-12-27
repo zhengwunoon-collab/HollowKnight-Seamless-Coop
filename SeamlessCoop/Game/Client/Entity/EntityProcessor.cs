@@ -285,9 +285,14 @@ internal class EntityProcessor {
 
         _entities[id] = entity;
         _targets.Bind(entity);
-        if (_netClient.UpdateManager.BossParticipants && entity.Type is (EntityType.FalseKnight or EntityType.FalseKnightHead))
-        {
+        // A phase uses its M11 pool. Summons and scenery may belong to the
+        // same encounter without owning a Boss bar. Additive actors belong
+        // to their active campaign room, not the "_boss" content scene.
+        if (_netClient.UpdateManager.BossParticipants && bossPool && entity.Health != null &&
+            BossRoster.CampaignBar(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name))
             _boss.Bars.Track(entity);
+
+        if (_netClient.UpdateManager.BossParticipants && entity.Type is (EntityType.FalseKnight or EntityType.FalseKnightHead)) {
             if (_boss.ScoresTargets && entity.Health != null) _boss.TrackDamage(entity.Health);
         }
 

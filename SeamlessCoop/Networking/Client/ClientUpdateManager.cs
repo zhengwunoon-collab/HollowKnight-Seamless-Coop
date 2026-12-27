@@ -134,7 +134,9 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
             SetSaveUpdate(SaveUpdate.MixedQuests, [1]);
             SetSaveUpdate(MatchLevel.Index, [1]);
             SetSaveUpdate(RoomFrame.Index, [1]);
+            if (Segments != null) SetSaveUpdate(Transport.UdpSegments.Offer, [1]);
             SetSaveUpdate(GodhomeDoor.Index, [1]);
+            if (PeerRelease.Offer != null) SetSaveUpdate(PeerRelease.Index, PeerRelease.Offer);
             CurrentUpdatePacket.ShadeCapability = true;
             CurrentUpdatePacket.SetSendingPacketData(ServerUpdatePacketId.Slice, sliceData);
         }
@@ -379,14 +381,20 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
     /// <param name="data">The entity network data to add.</param>
-    public void AddEntityData(ushort entityId, EntityNetworkData data) {
+    /// <param name="shadeRecovery">Whether this session reserves the personal Shade slots.</param>
+    public void AddEntityData(ushort entityId, EntityNetworkData data, bool shadeRecovery = false) {
         lock (Lock) {
             var entityUpdate = FindOrCreateEntityUpdate<ReliableEntityUpdate>(entityId);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Data);
             entityUpdate.AddLiveData(data);
-            if (entityId >= OrdinarySpawnCatalog.Authored && data.Type == Hkmp.Game.Client.Entity.Component.EntityComponentType.HealthSnapshot &&
-                EnemyHealthSnapshot.Decode(data) is { } health && (health.Dead || health.Revision > 1) && health.Epoch == entityUpdate.Epoch) {
+            // A departure can overtake a helper's final hit. Only authored
+            // enemies also carry nonlethal wounds across the room boundary.
+            var authored = entityId >= OrdinarySpawnCatalog.Authored;
+            if ((authored || shadeRecovery && ShadeRoster.Contains(entityId)) &&
+                data.Type == Hkmp.Game.Client.Entity.Component.EntityComponentType.HealthSnapshot &&
+                EnemyHealthSnapshot.Decode(data) is { } health && (health.Dead || authored && health.Revision > 1) &&
+                health.Epoch == entityUpdate.Epoch) {
                 var terminal = new ReliableEntityUpdate { Id = entityId, Room = Room, Epoch = health.Epoch };
                 terminal.UpdateTypes.Add(EntityUpdateType.Data);
                 terminal.GenericData.Add(data);

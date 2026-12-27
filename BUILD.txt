@@ -1,13 +1,13 @@
 Source build / 源码构建
 
-Use .NET SDK 8.0.428. Run the command below at the root of the GitHub checkout. The original rc.25 Source.zip has its own BUILD.txt and project path. Replace MANAGED with the full path to your own prepared hollow_knight_Data\Managed directory. Use a separate local development copy for changes. Do not replace the reference build during qualification.
-请使用 .NET SDK 8.0.428。在 GitHub 仓库根目录运行下面的命令。rc.25 安装包中的 Source.zip 沿用压缩包内 BUILD.txt 标明的项目路径。把 MANAGED 换成已在本机生成的 hollow_knight_Data\Managed 目录完整路径。修改版请在独立开发副本测试，不要替换对照版本。
+Use .NET SDK 8.0.428. Extract Source.zip separately and run the command below from its root. Replace MANAGED with the full path to your own prepared hollow_knight_Data\Managed directory. Use a separate local development copy for changes. Do not replace the reference build during qualification.
+请使用 .NET SDK 8.0.428。单独解压 Source.zip，在根目录运行下面的命令。把 MANAGED 换成已在本机生成的 hollow_knight_Data\Managed 目录完整路径。修改版请在独立开发副本测试，不要替换对照版本。
 
 dotnet build SeamlessCoop/SeamlessCoop.csproj -c Release -p:HollowKnightUnity6=true "-p:References=MANAGED" -p:RestoreLockedMode=true
 
 The included tooling/player sources document Setup generation in the development workspace. The package builder needs the pinned API and scoped repacker builds, .NET Framework 4.7.2 reference assemblies and the verified local build report. It is not required to compile the mod. The isolated runtime uses hk-modding/api 468f579f25e63da2188f39fe5ece15c25d2854d7 and the game's own Steamworks.NET, Steam native library, Unity and Newtonsoft.Json.
-The offline view indexer build uses Python 3.12, UnityPy 1.25.4 in .local/asset-inspection, PyInstaller 6.22.3 in .local/reports/phase6-fog/pack-python and the Windows x64 TypeTreeGeneratorAPI library in the pinned UnitySceneRepacker package. The package builder freezes the reader with its license files. Never distribute a generated index.
-离线观战索引工具的构建使用 Python 3.12、UnityPy 1.25.4、PyInstaller 6.22.3 和已固定的 UnitySceneRepacker 中的 Windows x64 TypeTreeGeneratorAPI。打包器会封装读取工具及许可。不要分发生成的索引。
+Use a clean Windows x64 python.org CPython 3.12.10 installation. Populate .local/asset-inspection with the pinned dependencies listed in reader.py (exact wheel versions). The isolated reader uses the TypeTreeGeneratorAPI library from UnitySceneRepacker 2.4.0. The package includes its readable script, minimal module tree and dependency notices. No generated index belongs in the distribution.
+离线工具使用 Windows x64 官方 CPython 3.12.10、reader.py 列出的固定版本依赖和 UnitySceneRepacker 2.4.0 中的 TypeTreeGeneratorAPI。将依赖安装到 .local/asset-inspection。禁止分发由游戏生成的观战索引。
 tooling/player 是开发工作区内的安装器源码。打包需要指定版本的 API 与场景重打包库、.NET Framework 4.7.2 引用程序集和本机构建报告。编译模组不需要运行打包器。运行时使用上述 Modding API 版本和游戏自带的 Steam、Unity 及 Newtonsoft.Json。
 
 For the optional independent updater only, tooling/player/release.py prepare embeds public metadata. Use the matching pin.txt as the SeamlessUpdatePin build property. Changing the companion, public key, platform or endpoints requires a complete trusted Setup. Ed25519 signing is done offline with an external encrypted key. No key or helper is needed for the default and Nexus builds.

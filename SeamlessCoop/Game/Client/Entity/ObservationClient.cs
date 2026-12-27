@@ -5,6 +5,7 @@ using System.Linq;
 using Hkmp.Api.Client;
 using Hkmp.Api.Client.Networking;
 using Hkmp.Networking.Packet.Data;
+using Hkmp.Support;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
@@ -116,7 +117,7 @@ internal sealed class ObservationClient : ClientAddon {
         Send(ObservationId.Request, new Observation());
         _target = null;
         _latest = null;
-        _index.Clear();
+        _index = null;
         if (_view) {
             _view.enabled = false;
             Object.Destroy(_view.gameObject);
@@ -173,24 +174,12 @@ internal sealed class ObservationClient : ClientAddon {
         }
     }
 
-    private static string IndexPath => Path.Combine(Application.dataPath, "Managed", "SeamlessViews.bin");
-    private readonly Dictionary<string, (long Offset, int Size)> _index = new();
+    private static string IndexPath => Path.Combine(Application.dataPath, "Managed", ViewIndex.FileName);
+    private Dictionary<string, (long Offset, int Size)> _index;
 
     private BinaryReader Open(string name) {
         using var file = new BinaryReader(File.OpenRead(IndexPath));
-        if (_index.Count == 0) {
-            if (file.ReadUInt32() is not (0x3132324d or 0x3232324d)) throw new InvalidDataException();
-            var count = file.ReadInt32();
-            if (count is < 1 or > 2048) throw new InvalidDataException();
-            for (var i = 0; i < count; i++) {
-                var entry = System.Text.Encoding.ASCII.GetString(file.ReadBytes(file.ReadByte()));
-                var size = file.ReadInt32();
-                if (size <= 0 || size > 16777216 || size > file.BaseStream.Length - file.BaseStream.Position)
-                    throw new InvalidDataException();
-                _index.Add(entry, (file.BaseStream.Position, size));
-                file.BaseStream.Position += size;
-            }
-        }
+        _index ??= ViewIndex.Read(file);
         if (!_index.TryGetValue(name, out var range)) return null;
         file.BaseStream.Position = range.Offset;
         return new BinaryReader(new MemoryStream(file.ReadBytes(range.Size)));
@@ -245,15 +234,26 @@ internal sealed class ObservationClient : ClientAddon {
 
     private readonly Dictionary<(int,long), Material> _atlas = new();
     private readonly List<UnityEngine.Object> _owned = new();
-    private Material Sheet(BinaryReader input) {
+    // RGBA32 is stored per pixel. Only the block-compressed formats need a 4x4 minimum.
+    private static bool ValidAtlas(int format, int width, int height, int size) {
+        var minimum = format == 4 ? 1 : 4;
+        return format is 4 or 12 or 25 && width >= minimum && width <= 4096 && height >= minimum &&
+               height <= 4096 && size == width * height * (format == 4 ? 4 : 1);
+    }
+
+    private Material Sheet(BinaryReader input, bool optionalPose = false) {
         int file = input.ReadInt32(), format = input.ReadInt32();
         long offset = input.ReadInt64();
         int size = input.ReadInt32(), width = input.ReadInt32(), height = input.ReadInt32();
         if (_atlas.TryGetValue((file, offset), out var existing)) return existing;
         var path = file == -1 ? "resources.assets.resS" : $"sharedassets{file}.assets.resS";
         using var game = new BinaryReader(File.OpenRead(Path.Combine(Application.dataPath, path)));
-        if (width is < 4 or > 4096 || height is < 4 or > 4096 || size != width * height * (format == 4 ? 4 : 1) ||
-            format is not (4 or 12 or 25) || offset < 0 || offset > game.BaseStream.Length - size) throw new InvalidDataException();
+        if (!ValidAtlas(format, width, height, size)) {
+            // Some optional pose sheets in existing indexes exceed the allocation budget.
+            if (optionalPose && (width > 4096 || height > 4096)) return null;
+            throw new InvalidDataException();
+        }
+        if (offset < 0 || offset > game.BaseStream.Length - size) throw new InvalidDataException();
         game.BaseStream.Position = offset;
         var texture = new Texture2D(width, height, format == 4 ? TextureFormat.RGBA32 :
             format == 12 ? TextureFormat.DXT5 : TextureFormat.BC7, false);
@@ -299,8 +299,7 @@ internal sealed class ObservationClient : ClientAddon {
         if (!_poses.TryGetValue(key, out var art)) {
             if (_poses.Count >= 32) { dst.gameObject.SetActive(false); return false; }
             using var input = Open($"{key}.pose");
-            if (input != null) {
-                var mat = Sheet(input);
+            if (input != null && Sheet(input, optionalPose: true) is { } mat) {
                 int count = input.ReadInt32();
                 if (count is < 1 or > 4096) throw new InvalidDataException();
                 var frames = new Mesh[count];

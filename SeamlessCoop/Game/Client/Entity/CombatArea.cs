@@ -99,10 +99,12 @@ internal sealed class CombatArea {
     internal bool Contains(Collider2D body) {
         if (!body || !body.isActiveAndEnabled) return false;
         var bounds = body.bounds;
-        if (!_native && _vertical && bounds.center.y < _span.min.y) return false;
-        if (_planes.Count == 0) return _native && (_native.isActiveAndEnabled
+        // Retired introductions lose their Unity collider but not the captured
+        // footprint. An approach above the gates is still outside the arena.
+        if (_native is null && _vertical && bounds.center.y < _span.min.y) return false;
+        if (_planes.Count == 0) return _native is not null && (_native && _native.isActiveAndEnabled
             ? _native.Distance(body).isOverlapped : OverlapsFootprint(body));
-        if (_native && (!_horizontal && (bounds.center.y < _span.min.y || bounds.center.y > _span.max.y) ||
+        if (_native is not null && (!_horizontal && (bounds.center.y < _span.min.y || bounds.center.y > _span.max.y) ||
                         !_vertical && (bounds.center.x < _span.min.x || bounds.center.x > _span.max.x))) return false;
         foreach (var (center, vertical, sign) in _planes) {
             var along = vertical ? bounds.center.x - center.x : bounds.center.y - center.y;

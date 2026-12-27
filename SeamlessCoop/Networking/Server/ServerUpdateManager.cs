@@ -278,9 +278,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
             }
 
             if (alreadyInScene is RoomBootstrap bootstrap) {
-                var collection = new PacketDataCollection<RoomBootstrap>();
-                collection.DataInstances.Add(bootstrap);
-                CurrentUpdatePacket.SetSendingPacketData(ClientUpdatePacketId.RoomBootstrap, collection);
+                CurrentUpdatePacket.SetSendingPacketData(ClientUpdatePacketId.RoomBootstrap, new RoomBootstrapBatch(bootstrap));
             } else {
                 CurrentUpdatePacket.SetSendingPacketData(ClientUpdatePacketId.PlayerAlreadyInScene, alreadyInScene);
             }

@@ -1,6 +1,10 @@
+using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
+using HutongGames.PlayMaker;
+using HutongGames.PlayMaker.Actions;
 using UnityEngine;
 
 namespace Hkmp.Game.Client.Entity.Component; 
@@ -12,6 +16,8 @@ internal class ColliderComponent : EntityComponent {
     /// Host-client pair for the box collider of the entity.
     /// </summary>
     private readonly HostClientPair<Collider2D> _collider;
+    private readonly CircleCollider2D _hostCircle;
+    private readonly CircleCollider2D _replicaCircle;
 
     private readonly bool _child;
     private readonly Rigidbody2D _body;
@@ -30,8 +36,40 @@ internal class ColliderComponent : EntityComponent {
         _child = child;
         _body = body;
         _collider = collider;
+        if (entityId >= OrdinarySpawnCatalog.Authored && !child && collider.Host is BoxCollider2D &&
+            gameObject.Host.TryGetComponent<CircleCollider2D>(out var circle) &&
+            SharedContact(gameObject.Host.GetComponents<PlayMakerFSM>().SelectMany(fsm => fsm.FsmStates)
+                .Select(state => state.Actions))) {
+            _hostCircle = circle;
+            _replicaCircle = gameObject.Client.GetComponent<CircleCollider2D>();
+        }
 
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdateCollider;
+    }
+
+    // Spawn Wait and Activate on ambush flyers switch both owner shapes together.
+    // A late arrival gets the box snapshot without the original SetCircleCollider cue.
+    // Only reuse it for pairs whose native actions prove both directions match.
+    internal static bool SharedContact(IEnumerable<FsmStateAction[]> states) {
+        var shows = false;
+        var hides = false;
+        foreach (var actions in states) {
+            bool? box = null, circle = null;
+            foreach (var action in actions) {
+                if (!action.Enabled) continue;
+                if (action is SetCollider b && b.gameObject.OwnerOption == OwnerDefaultOption.UseOwner) {
+                    if (b.active.UseVariable || box.HasValue) return false;
+                    box = b.active.Value;
+                } else if (action is SetCircleCollider c && c.gameObject.OwnerOption == OwnerDefaultOption.UseOwner) {
+                    if (c.active.UseVariable || circle.HasValue) return false;
+                    circle = c.active.Value;
+                }
+            }
+            if (box != circle) return false;
+            shows |= box == true;
+            hides |= box == false;
+        }
+        return shows && hides;
     }
 
     /// <summary>
@@ -101,6 +139,9 @@ internal class ColliderComponent : EntityComponent {
         if (_collider.Host != null) {
             _collider.Host.enabled = enabled;
         }
+
+        if (_hostCircle) _hostCircle.enabled = enabled;
+        if (_replicaCircle) _replicaCircle.enabled = enabled;
 
         if (_collider.Client != null) {
             _collider.Client.enabled = enabled;

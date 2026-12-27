@@ -1,9 +1,13 @@
 """Exercise the public Pages generator without contacting GitHub or downloading a kit."""
+import base64
+import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tooling'))
@@ -20,6 +24,55 @@ def release(version, **fields):
 
 
 class DownloadChecks(unittest.TestCase):
+    def test_notice_tracks(self):
+        payloads = {}
+
+        def signed(version):
+            row = release(version)
+            channel = 'preview' if row['prerelease'] else 'stable'
+            body = (f'platform\nlayout\n{channel}\n{version}\n' + '\n' * 14).encode()
+            payload = payloads[version] = base64.b64encode(bytes(64)) + body
+            row['assets'].extend(dict(state='uploaded', name=name, size=len(payload), download_count=1,
+                                      digest='sha256:' + hashlib.sha256(payload).hexdigest())
+                                 for name in downloads.UPDATE_FILES)
+            return row
+
+        def build(*rows):
+            return downloads.notices(downloads.snapshot(rows, 0), rows, payloads.__getitem__)
+
+        stable, beta = signed('0.5.0'), signed('0.5.1-rc.35')
+        self.assertEqual(build(beta), {'preview': payloads['0.5.1-rc.35']})
+        self.assertEqual(build(stable, beta), {'stable': payloads['0.5.0'], 'preview': payloads['0.5.1-rc.35']})
+        self.assertEqual(build(stable, beta, release('0.5.1-rc.36')), {'stable': payloads['0.5.0']})
+        final = signed('0.5.1')
+        self.assertEqual(build(beta, final), dict.fromkeys(('stable', 'preview'), payloads['0.5.1']))
+        self.assertEqual(build(beta | {'draft': True}, stable), build(stable))
+        payloads['0.5.1'] = payloads['0.5.1'][:-1] + b'!'
+        with self.assertRaises(ValueError):
+            build(final)
+
+    def test_notice_uses_only_fixed_public_asset(self):
+        with patch.object(downloads.urllib.request, 'urlopen') as get:
+            downloads.signed_index('0.5.1')
+            get.assert_called_once_with(downloads.WEB + '/releases/download/v0.5.1/Update-release.signed', timeout=15)
+            get.return_value.__enter__.return_value.read.assert_called_once_with(downloads.INDEX_LIMIT + 1)
+
+    def test_site_generation_and_network_failure(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GITHUB_EVENT_NAME='push'), \
+                patch('builtins.print'), \
+                patch.object(sys, 'argv', ['downloads.py', tmp]), \
+                patch.object(downloads, 'request', return_value={'stargazers_count': 1}), \
+                patch.object(downloads, 'releases', return_value=[release('0.5.0')]), \
+                patch.object(downloads, 'notices', side_effect=[OSError(), {'preview': b'unchanged'}]):
+            downloads.main()
+            root = Path(tmp)
+            self.assertTrue((root / 'index.html').exists())
+            self.assertTrue(json.loads((root / 'counts.json').read_bytes())['notice_retry'])
+            downloads.main()
+            self.assertEqual((root / 'updates/preview/release.signed').read_bytes(), b'unchanged')
+            self.assertFalse((root / 'updates/stable').exists())
+            self.assertNotIn('notice_retry', json.loads((root / 'counts.json').read_bytes()))
+
     def test_versions(self):
         rows = []
         for v in ('0.5.0-rc.9', '0.5.0-rc.10', '0.5.0-rc.25', '0.5.0-rc.26', '0.5.0', '0.5.1-rc.1'):

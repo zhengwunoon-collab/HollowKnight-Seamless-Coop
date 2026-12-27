@@ -117,7 +117,7 @@ internal sealed class SteamSession : IDisposable {
     internal void Update() {
         if (Client == null) return;
         if (!Valid() || Client.Overflow) {
-            Trace("lost");
+            Trace(Client.Overflow ? "overflow" : "lost");
             Lost?.Invoke();
             Close();
             return;
@@ -130,6 +130,7 @@ internal sealed class SteamSession : IDisposable {
             var length = _platform.Receive(_buffer, out var peer);
             if (length < 0) break;
             if (length == 0) {
+                Trace("link-failed");
                 if (Hosting) Server.Fail(peer);
                 else if (peer == _owner) {
                     Lost?.Invoke();

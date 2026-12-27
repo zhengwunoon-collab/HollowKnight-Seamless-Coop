@@ -273,6 +273,10 @@ internal sealed class SharedCutscenes {
                         transition.visualization.Value is not NativeGameManager.SceneLoadVisualizations.Dream) continue;
                     foreach (var exit in fsm.Fsm.ActiveState.Transitions) {
                         if (exit.ToState == "Idle" || exit.EventName == "FINISHED") continue;
+                        // Promotion disables the Hollow Knight replica during Dream
+                        // Box Down. Keep its Dream Enter child alive for the native
+                        // fade, wait and Change Scene on this accepted departure.
+                        entry.transform.SetParent(null, true);
                         fsm.SendEvent(exit.EventName);
                         return;
                     }

@@ -65,7 +65,7 @@ internal sealed class Help {
         }
         var details = new List<string> {
             Label("reportVersion", report.Mod, report.Api),
-            Label(report.Healthy ? "reportHealthy" : "reportCheck"),
+            Label(report.RepairViews ? "reportViewsRepair" : report.Healthy ? "reportHealthy" : "reportCheck"),
             Label("reportCount", report.Samples, report.Exceptions)
         };
         if (report.Ping >= 0) details.Add(Label("reportLink", Label(report.Route switch {

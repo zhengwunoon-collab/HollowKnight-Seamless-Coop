@@ -19,6 +19,11 @@ internal abstract class UdpUpdateManager {
     /// The number of ack numbers from previous packets to store in the packet. 
     /// </summary>
     public const int AckSize = 64;
+
+    // Keep the log origin non-generic for the support report's strict header parser.
+    protected static void Record(string step, bool steam, int slot, int rx, int tx) {
+        Logger.Info(FormattableString.Invariant($"[SessionCheck] {DateTime.UtcNow:HHmmssfff} {step} {(steam ? "steam" : "udp")} slot={slot} rxMs={rx} txMs={tx}"));
+    }
 }
 
 /// <inheritdoc />
@@ -32,6 +37,15 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     // HKMultiplayerMOD 999e9563 NetConstants.TimeoutSeconds (MIT), after admission only.
     internal const int SessionTimeout = 30000;
     private int _lastReceive;
+    private volatile int _lastSend;
+
+    // Elapsed time since a valid update (or timeout reset) and a local send attempt.
+    // No peer identifiers or payloads. Slots are temporary server-side numbers.
+    internal void TraceSession(string step, int slot = -1) {
+        var sent = _lastSend;
+        Record(step, ReliableSend != null, slot, SilenceMs,
+            sent == 0 ? -1 : System.Math.Max(0, unchecked(Environment.TickCount - sent)));
+    }
     private int _timeout;
     internal int SilenceMs => System.Math.Max(0, unchecked(Environment.TickCount - _lastReceive));
 
@@ -57,7 +71,8 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// cases and do not rely on smaller network devices for the breaking up as this could impact performance.
     /// This size is lower than the limit for DTLS packets, since there is a slight DTLS overhead for packets.
     /// </summary>
-    private const int PacketMtu = 1200;
+    private const int PacketMtu = Transport.UdpSegments.Mtu;
+    internal volatile Transport.UdpSegments Segments;
 
     /// <summary>
     /// The number of sequence numbers to store in the received queue to construct ack fields with and
@@ -182,6 +197,7 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     public void StartUpdates() {
         lock (Lock) {
             _lastSendRate = CurrentSendRate;
+            _lastSend = 0;
             _isUpdating = true;
             _lastReceive = Environment.TickCount;
             _heartBeatTimer.Interval = _timeout = ConnectionTimeout;
@@ -205,6 +221,7 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
                 _isUpdating = false;
                 DtlsTransport = null;
                 ReliableSend = null;
+                Segments = null;
                 Timing = null;
                 _localSequence = 0;
                 ReceivedThrough = 0;
@@ -294,7 +311,11 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
         // Check if the packet exceeds (usual) MTU and break it up if so
         if (packet.Length > PacketMtu) {
             // Get the original packet's bytes as an array
-            var byteArray= packet.ToArray();
+            var byteArray = packet.ToArray();
+            if (ReliableSend == null && Segments is { Enabled: true } parts && byteArray.Length <= ushort.MaxValue + 2) {
+                foreach (var part in parts.Split(byteArray)) SendPacket(new Packet.Packet(part));
+                return;
+            }
             
             // Keep track of the index in the original array for copying
             var index = 0;
@@ -383,7 +404,8 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
             transport.Send(buffer, 0, buffer.Length);
             _udpCongestionManager.Datagrams++;
             _udpCongestionManager.BytesSent += buffer.Length;
-        }
+        } else return;
+        _lastSend = Environment.TickCount;
     }
 
     /// <summary>

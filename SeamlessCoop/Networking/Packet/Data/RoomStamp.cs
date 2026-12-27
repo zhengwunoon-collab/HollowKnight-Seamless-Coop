@@ -187,3 +187,57 @@ internal sealed class RoomBootstrap : ClientPlayerAlreadyInScene {
         Spawns.ReadData(packet);
     }
 }
+
+// Each v25 snapshot has a byte-sized spawn count. Keep later factories in the
+// same reliable collection so all children exist before health and promotion.
+internal sealed class RoomBootstrapBatch : PacketDataCollection<RoomBootstrap> {
+    internal RoomBootstrapBatch() { }
+
+    internal RoomBootstrapBatch(RoomBootstrap snapshot) {
+        DataInstances.Add(snapshot);
+        var spawns = snapshot.EntitySpawnList;
+        if (spawns.Count <= byte.MaxValue) return;
+        spawns.Sort((left, right) => left.Id.CompareTo(right.Id));
+        for (var offset = (int)byte.MaxValue; offset < spawns.Count; offset += byte.MaxValue) {
+            var extra = new RoomBootstrap {
+                Recipient = snapshot.Recipient, Room = snapshot.Room, SceneHost = snapshot.SceneHost,
+                Transfer = snapshot.Transfer, Spawns = new SpawnBaseline { Room = snapshot.Room }
+            };
+            extra.EntitySpawnList.AddRange(spawns.GetRange(offset, System.Math.Min(byte.MaxValue, spawns.Count - offset)));
+            DataInstances.Add(extra);
+        }
+        spawns.RemoveRange(byte.MaxValue, spawns.Count - byte.MaxValue);
+    }
+
+    public override void WriteData(IPacket packet) {
+        if (DataInstances.Count == 1 || packet is not Packet frame) {
+            base.WriteData(packet);
+            return;
+        }
+        var countOffset = frame.Length;
+        frame.Write(checked((ushort)DataInstances.Count));
+        DataInstances[0].WriteData(frame);
+        var extraStart = frame.Length;
+        for (var i = 1; i < DataInstances.Count; i++) DataInstances[i].WriteData(frame);
+        frame.TrackExtraEntries(countOffset, extraStart);
+    }
+
+    public override void ReadData(IPacket packet) {
+        base.ReadData(packet);
+        // An update and each reliable resend are decoded separately. Merge
+        // only this envelope, never two visits or a newer authority lease.
+        if (DataInstances.Count < 2) return;
+        var first = (RoomBootstrap) DataInstances[0];
+        for (var i = 1; i < DataInstances.Count; i++) {
+            var extra = (RoomBootstrap) DataInstances[i];
+            if (first.Room != extra.Room || first.Recipient != extra.Recipient ||
+                first.SceneHost != extra.SceneHost || first.Transfer != extra.Transfer ||
+                extra.PlayerEnterSceneList.Count != 0 || extra.EntityUpdateList.Count != 0 ||
+                extra.ReliableEntityUpdateList.Count != 0 || extra.Encounter != null ||
+                extra.Spawns.Lives.Count != 0) return;
+        }
+        for (var i = 1; i < DataInstances.Count; i++)
+            first.EntitySpawnList.AddRange(((RoomBootstrap) DataInstances[i]).EntitySpawnList);
+        DataInstances.RemoveRange(1, DataInstances.Count - 1);
+    }
+}

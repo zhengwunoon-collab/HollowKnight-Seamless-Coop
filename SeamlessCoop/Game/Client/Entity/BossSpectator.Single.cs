@@ -1,4 +1,5 @@
 using System.Linq;
+using Hkmp.Game.Client.Save;
 using Hkmp.Networking.Packet.Data;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -23,6 +24,10 @@ internal sealed partial class BossSpectator {
             BindNativeBattle(room, main, content);
             return;
         }
+        // A cleared Vessel still has its original Rewake Range during scene
+        // initialization. Binding it again would close the gate locally even
+        // though the server correctly refuses admission to a completed fight.
+        if (room == BossRoster.VesselRoom && SaveDataMapping.BattleCleared(SaveDataMapping.VesselClear)) return;
         var name = room switch {
             BossRoster.DefenderRoom => "Dung Defender",
             BossRoster.ArchiveRoom => "Mega Jellyfish",
@@ -73,6 +78,7 @@ internal sealed partial class BossSpectator {
         _rangeControl = null;
         _releaseCaptive = null;
         _starter = _passage = _climbDetector = null;
+        _openingPlatforms = null;
         EndingOffered = false;
     }
 

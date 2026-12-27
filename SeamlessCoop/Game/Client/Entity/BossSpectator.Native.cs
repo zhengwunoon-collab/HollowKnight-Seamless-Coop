@@ -102,9 +102,10 @@ internal sealed partial class BossSpectator {
             (death, state, key) = (_combat.gameObject.LocateMyFSM("Death"), "Set Data", "JarCollector");
         } else return;
 
-        // Only the live local witness runs the native journal writes omitted
-        // by a scripted death. Never replay achievements or the world flag.
-        if (!death || PlayerData.instance.GetBool("killed" + key)) return;
+        // Cloth leaves for everyone. Only participants can acquire the Journal
+        // receipt used by CheckAllAchievements on the next bench save.
+        if (!death || !_liveVictory || !DefeatParticipant(_client.UpdateManager.Room, _localPeer()) ||
+            PlayerData.instance.GetBool("killed" + key)) return;
         foreach (var action in death.Fsm.GetState(state).Actions) {
             if (!action.Enabled) continue;
             if (action is SetPlayerDataBool b && (b.boolName.Value == "killed" + key || b.boolName.Value == "newData" + key) ||

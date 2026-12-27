@@ -26,7 +26,7 @@ internal sealed class LogEvidence {
 
     private static readonly Regex Steam = new(
         @"\A(?:\[[0-9]{2}:[0-9]{2}:[0-9]{2}\]:)?\[(?:INFO|I)\]: *\[Hkmp\.Networking\.Transport\.SteamSession\] \[SteamCheck\] " +
-        @"((?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]) (offer|decline|confirm|private|friends|cancelled|rejected|host|guest|invite|lost|closed|" +
+        @"((?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]) (offer|decline|confirm|private|friends|cancelled|rejected|host|guest|invite|lost|overflow|link-failed|closed|" +
         @"sendError=-?[0-9]{1,6}|health=-?[0-9]{1,5} ack=-?[0-9]{1,6} gap=-?[0-9]{1,8}|" +
         @"app n=# avg=# max=# jitter=# events=# eventAck=# dispatch=# native=# batch=# rx=# full=# frames=# frame=# slow=#|".Replace("#", @"-?[0-9]{1,7}") +
         @"link sdr=# local=(?:-1|[0-9]{1,4}|10000) remote=(?:-1|[0-9]{1,4}|10000) txP=# rxP=# txB=# rxB=# pending=# unacked=# queueUs=#|".Replace("#", @"-?[0-9]{1,8}") +
@@ -44,6 +44,11 @@ internal sealed class LogEvidence {
         @"\A(?:(?:System|UnityEngine|System\.IO|System\.Net\.Sockets)\.)?(NullReference|IndexOutOfRange|ArgumentOutOfRange|KeyNotFound|MissingReference|MissingMethod|TypeLoad|FileLoad|FileNotFound|UnauthorizedAccess|InvalidOperation|InvalidData|IOException|Socket|Timeout|OutOfMemory|BadImageFormat|Argument|Format|NotSupported|DllNotFound|TypeInitialization|Overflow|Unity)(?:Exception)?:");
     private static readonly Regex ApiHeader = new(
         @"\A\[(?:INFO|I)\]: *\[API\] - Modding API: (1\.[0-9]\.[0-9]{4,5}(?:\.[0-9])?-[0-9]{1,4})\z");
+    private static readonly Regex Session = new(
+        @"\A\[SessionCheck\] ((?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9][0-9]{3} " +
+        @"(?:open-host|open-guest|rejoined|admit|cloak-host|cloak-guest|cloak-control|cloak-interrupted|cloak-owner|cloak-peer|" +
+        @"timeout-pending|timeout-cleared|timed-out|steam-departure|peer-timeout|peer-left|lost-notice|left-notice|server-close|leave-sent|app-quit) " +
+        @"(?:udp|steam) slot=(?:-1|[0-9]{1,5}) rxMs=[0-9]{1,10} txMs=(?:-1|[0-9]{1,10}))\z");
     private static readonly Regex Event = new(
         @"\A\[Support\] (steam-unavailable|steam-failed|rejected|incompatible|update-(?:invalid|network|platform|expired|failed)|connected|disconnected|timed-out|recovered|unstable)\z");
 
@@ -87,6 +92,13 @@ internal sealed class LogEvidence {
                 else Keep(_events, row, 50);
                 return;
             }
+            if (value.StartsWith("[SessionCheck] ", StringComparison.Ordinal)) {
+                var session = Session.Match(value);
+                if (session.Success) Keep(_events, "UTC " + session.Groups[1].Value, 50);
+                return;
+            }
+            if (value.StartsWith("Exception occured while executing ", StringComparison.Ordinal) &&
+                value.Contains("packet handler")) Note("dispatch-error");
             var item = Event.Match(value);
             if (item.Success) { Note(item.Groups[1].Value); return; }
             if (value.StartsWith("[Seamless Phase0] scene=", StringComparison.Ordinal)) {

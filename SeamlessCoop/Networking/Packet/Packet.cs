@@ -55,10 +55,28 @@ internal class Packet : IPacket {
         _readableBuffer = _buffer.ToArray();
     }
 
+    // An optional collection tail must fit with all following fields, including
+    // addon data and retries. The first item is the complete legacy baseline.
+    private List<(int CountOffset, int Start, int Length)> _extraEntries;
+
+    internal void TrackExtraEntries(int countOffset, int start) {
+        (_extraEntries ??= new()).Add((countOffset, start, Length - start));
+    }
+
     /// <summary>
     /// Inserts the length of the packet's content at the start of the buffer.
     /// </summary>
     public void WriteLength() {
+        if (Length > ushort.MaxValue && _extraEntries != null) {
+            // Remove the newest offsets first so earlier ranges remain valid.
+            for (var i = _extraEntries.Count - 1; i >= 0 && Length > ushort.MaxValue; i--) {
+                var tail = _extraEntries[i];
+                _buffer.RemoveRange(tail.Start, tail.Length);
+                _buffer[tail.CountOffset] = 1;
+                _buffer[tail.CountOffset + 1] = 0;
+            }
+            Logging.Logger.Warn("Room history exceeds the v25 frame budget, retaining the legacy spawn limit");
+        }
         _buffer.InsertRange(
             0,
             BitConverter.GetBytes((ushort) _buffer.Count)

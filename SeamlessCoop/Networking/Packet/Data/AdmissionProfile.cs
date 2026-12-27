@@ -14,10 +14,18 @@ internal sealed record AdmissionProfile(byte[] Game, byte[] Mod, byte[] Content,
     // Same length and v25 suffix. Older readers fail closed on automatic attempts.
     private const ushort RetryMarker = 0x3502;
     internal bool Automatic { get; private init; }
-    internal static string VersionMismatch => Messages["version"];
-    internal static bool IsMismatch(string message) => message == VersionMismatch || message == Messages["game"] ||
-        message == Messages["content"] || message == Messages["rules"] || message == Messages["capabilities"] ||
-        message == RoomStamp.ProtocolMismatch || message == RoomStamp.HornetLifecycleMismatch;
+    // Preserve v25 wire reasons, including older per-feature refusals. Present the remedy locally.
+    internal static string CompatibilityLabel(string message, bool updates) {
+        if (message == Messages["game"]) return "gameMismatch";
+        if (message == Messages["version"] || message == Messages["content"] || message == Messages["rules"] ||
+            message == Messages["capabilities"] || message == RoomStamp.ProtocolMismatch ||
+            message == RoomStamp.HornetLifecycleMismatch || message == SystemText.Wire("retryFeature") ||
+            message == SystemText.Wire("scaleFeature") || message == SystemText.Wire("bossFeature") ||
+            message == SystemText.Wire("reviveFeature") || message == SystemText.Wire("hornetFeature") ||
+            message == SystemText.Wire("flightFeature") || SystemText.RequiresUpdate(message))
+            return updates ? "updatePath" : "sameMod";
+        return null;
+    }
     internal static string Removed => Messages["removed"];
     private const int Size = 2 + 3 * 32 + 1;
     // Bump for incompatible gameplay semantics, never for a host preference or optional offer.

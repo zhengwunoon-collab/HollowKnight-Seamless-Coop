@@ -296,7 +296,7 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("data", type=Path)
     args.add_argument("rooms", nargs="*")
-    args.add_argument("--generator", type=Path, default=Path(getattr(sys, "_MEIPASS", ".")) / "TypeTreeGeneratorAPI.dll", help="Trusted TypeTreeGeneratorAPI library")
+    args.add_argument("--generator", type=Path, default=Path(__file__).resolve().parent / "TypeTreeGeneratorAPI.dll", help="Trusted TypeTreeGeneratorAPI library")
     args.add_argument("--output", type=Path)
     args.add_argument("--cache", type=Path, help="New local presentation cache, outside game data")
     options = args.parse_args()
@@ -306,8 +306,9 @@ if __name__ == "__main__":
         # Never install Python, the reader, native assemblies or texture blobs.
         with TemporaryDirectory(dir=options.output.parent) as scratch:
             dest = Path(scratch)
-            if (data / "globalgamemanagers").is_file():
-                extract(data, dest, [], local_schema(data, options.generator))
+            extract(data, dest, [], local_schema(data, options.generator))
+            if not any(dest.glob('*.view')):
+                args.error('No spectator rooms found')
             files = sorted(dest.iterdir())
             with options.output.open("xb") as out:
                 out.write(pack("<4sI", b"M222", len(files)))

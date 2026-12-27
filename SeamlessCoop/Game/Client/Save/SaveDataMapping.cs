@@ -29,10 +29,11 @@ internal class SaveDataMapping {
         ["monomonDefeated"] = ["Dream_Guardian_Monomon"],
         ["crossroadsInfected"] = ["Abyss_21"],
         ["openedBlackEggDoor"] = ["Room_temple"],
+        ["brokenMageWindow"] = ["Ruins1_30"],
+        ["shamanPillar"] = ["Crossroads_06"],
         ["abyssGateOpened"] = ["Abyss_06_Core"],
         ["openedBlackEggPath"] = ["Abyss_06_Core"],
         ["blueVineDoor"] = ["Abyss_06_Core"],
-        ["abyssLighthouse"] = ["Abyss_Lighthouse_room"],
         ["steppedBeyondBridge"] = ["Deepnest_01"],
         ["deepnestBridgeCollapsed"] = ["Deepnest_01"],
         ["deepnestWall"] = ["Deepnest_01", "Fungus2_20"],
@@ -127,6 +128,20 @@ internal class SaveDataMapping {
     internal static readonly PersistentItemKey VesselClear = new() {
         SceneName = "Abyss_19", Id = "Encounter/BrokenVessel"
     };
+
+    // Only irreversible, one-to-one persistent switches with a dedicated
+    // Player Data? write. Use the serialized scene here, not the physical one.
+    internal static readonly Dictionary<PersistentItemKey, string> SwitchFlags = new() {
+        [new() { SceneName = BossRoster.DefenderRoom, Id = "Waterways_Crank_Lever" }] = "waterwaysAcidDrained",
+        [new() { SceneName = "Abyss_Lighthouse_room", Id = "Ruins Lever" }] = "abyssLighthouse",
+        [new() { SceneName = "Ruins_House_03", Id = "Ruins Lever" }] = "city2_sewerDoor",
+        [new() { SceneName = "Deepnest_26b", Id = "Ruins Lever Remade" }] = "deepnest26b_switch",
+        [new() { SceneName = "Ruins1_05", Id = "Ruins Lever 3" }] = "ruins1_5_tripleDoor"
+    };
+
+    static SaveDataMapping() {
+        foreach (var (key, field) in SwitchFlags) QuestSources.Add(field, [ActivationRoom(key)]);
+    }
 
     internal static readonly PersistentItemKey HiveClear = new() {
         SceneName = BossRoster.HiveRoom, Id = "Encounter/HiveKnight"
@@ -497,7 +512,8 @@ internal class SaveDataMapping {
         }
         foreach (var pair in PersistentBoolVarProperties.Where(pair =>
                      IsGrub(pair.Key) || IsMechanicalLever(pair.Key.Id) ||
-                     IsOneWayWall(pair.Key.Id) || IsBreakableWall(pair.Key.Id))) {
+                     IsOneWayWall(pair.Key.Id) || IsBreakableWall(pair.Key.Id) ||
+                     pair.Key.Id.StartsWith("Vine Platform", System.StringComparison.Ordinal))) {
             pair.Value.SharedActivation = true;
             pair.Value.IgnoreSceneHost = true;
         }
