@@ -52,14 +52,6 @@ internal class BossRoster : IRoomData {
     internal const string LordsRoom = "Fungus2_15";
     internal const string LordsClear = "defeatedMantisLords";
     internal const string LordsEnd = "Floor + Cage";
-    // These native booleans accompany a persistent Battle Scene completion.
-    // They are not the personal bestiary fields that some other battles read.
-    internal static string CompanionFlag(string room) => room switch {
-        CollectorRoom => "collectorDefeated",
-        MawlekRoom => "mawlekDefeated",
-        GruzRoom => "giantFlyDefeated",
-        _ => null
-    };
 
     internal static bool IsClearFlag(string key) => key is HornetClear or SentinelClear or LordsClear or SoulClear or
         GuardianClear or ChargerClear or DefenderClear or MotherClear or ArchiveClear or "collectorDefeated" or "mawlekDefeated" or "giantFlyDefeated";

@@ -8,12 +8,11 @@ namespace Hkmp.Networking.Packet.Update;
 /// Specialization of the update packet for client to server communication.
 /// </summary>
 internal class ServerUpdatePacket : UpdatePacket<ServerUpdatePacketId> {
-    // These two personal remainders legitimately fall to zero on assembly. Compare
-    // their source frames, never the values. Receipts, spend events and additive
-    // updates in the very same packet must still reach the ordinary dispatcher.
+    // Remainders can return to zero on assembly. Respawn locations can
+    // change in either direction. Compare source frames per field because
+    // older v25 clients can send only the changed part of a checkpoint.
     internal sealed class FragmentOrder {
-        private long _heart = long.MinValue;
-        private long _vessel = long.MinValue;
+        private readonly Dictionary<ushort, long> _frames = new();
 
         internal void Apply(ServerUpdatePacket packet, long receivedThrough) {
             Filter(packet.NormalPacketData, Position(packet.Sequence, receivedThrough));
@@ -29,14 +28,23 @@ internal class ServerUpdatePacket : UpdatePacket<ServerUpdatePacketId> {
             if (!data.TryGetValue(ServerUpdatePacketId.SaveUpdate, out var field)) return;
             var values = ((RawPacketDataCollection) field).DataInstances;
             var ids = SaveDataMapping.Instance.PlayerDataIndices;
-            var heart = ids["heartPieces"];
-            var vessel = ids["vesselFragments"];
             for (var i = values.Count - 1; i >= 0; --i) {
                 var item = (SaveUpdate) values[i];
-                if (item.SaveDataIndex != heart && item.SaveDataIndex != vessel) continue;
-                ref var latest = ref (item.SaveDataIndex == heart ? ref _heart : ref _vessel);
-                if (position < latest || item.Value.Length != sizeof(int)) values.RemoveAt(i);
-                else latest = position;
+                var index = item.SaveDataIndex;
+                if (!ids.TryGetValue(index, out var name)) continue;
+                var length = name switch {
+                    "heartPieces" or "vesselFragments" or "respawnType" => sizeof(int),
+                    "respawnScene" or "respawnMarkerName" => sizeof(ushort),
+                    "mapZone" => sizeof(byte),
+                    _ => 0
+                };
+                if (length == 0) continue;
+                // A rejected counter must not supersede a valid retransmission.
+                if (item.Value.Length != length ||
+                    name is "heartPieces" or "vesselFragments" && !SaveUpdate.ValidFragmentCount(name, System.BitConverter.ToInt32(item.Value, 0)) ||
+                    _frames.TryGetValue(index, out var latest) && position < latest)
+                    values.RemoveAt(i);
+                else _frames[index] = position;
             }
         }
     }

@@ -41,6 +41,15 @@ internal sealed class UdpSegments {
 
     private readonly Slot[] _frames = new Slot[8];
 
+    internal int Incomplete {
+        get {
+            int count = 0;
+            foreach (var slot in _frames)
+                if (slot.Data != null) count++;
+            return count;
+        }
+    }
+
     internal Packet.Packet Receive(byte[] data, int length) {
         if (length <= Header || length > Mtu || length > data.Length) return null;
         var id = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(2));

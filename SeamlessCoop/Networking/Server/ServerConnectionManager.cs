@@ -28,11 +28,16 @@ internal class ServerConnectionManager : ConnectionManager {
     internal bool GiftsOffered { get; set; }
     internal string ProductVersion { get; set; }
     internal bool EssenceOffered { get; set; }
+    internal bool GhostClaimsOffered { get; set; }
+    internal bool GravesOffered { get; set; }
     internal bool FinaleOffered { get; set; }
     internal bool JournalOffered { get; set; }
     internal bool ChallengesOffered { get; set; }
     internal bool MixedQuestsOffered { get; set; }
     internal bool MatchOffered { get; set; }
+    internal bool PeerMatchOffered;
+    internal bool RoyalMatchOffered;
+    internal bool MatchExtrasOffered { get; set; }
     internal bool RoomViewOffered { get; set; }
     internal bool KeyPaymentsOffered { get; set; }
     internal bool ShadeOffered { get; set; }

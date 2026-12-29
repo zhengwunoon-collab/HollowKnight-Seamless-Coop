@@ -1,7 +1,9 @@
 // Adapted from HKMultiplayerMOD f982e76b FsmStateSync.PrepareCopy,
 // TargetsHeroOrDialogue and PartnerConversations (MIT). See THIRD_PARTY.md.
 using System;
+using Hkmp.Game.Client.Save;
 using Hkmp.Networking.Packet.Data;
+using Hkmp.Ui;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
 
@@ -14,6 +16,22 @@ internal sealed partial class PartnerTools {
     private string _sentStage, _seenStage;
     private ClientPlayerData _performer;
     private float _repeatStage, _stageUntil;
+
+    // The first meeting uses this very trigger, but Check sends later
+    // visitors to Absent. Leave the performance and every world flag alone.
+    private void CollectGrimmchild(EntityManager manager, HeroController hero, PlayerData pd) {
+        if (!GrimmchildGift.StageOpen(pd.metGrimm, pd.troupeInTown, pd.grimmChildLevel,
+                pd.defeatedNightmareGrimm, pd.destroyedNightmareLantern) ||
+            _performer != null || !Tent.isActiveAndEnabled || Tent.ActiveStateName != "Absent" ||
+            manager.Boss.ActiveEncounter || SessionMenu.Spectator?.Watching != null ||
+            !SaveManager.CanSettleReward() || !hero.acceptingInput || hero.controlReqlinquished ||
+            !Tent.TryGetComponent<Collider2D>(out var stage) || !stage.isActiveAndEnabled ||
+            !hero.TryGetComponent<Collider2D>(out var body) || !body.isActiveAndEnabled ||
+            !stage.Distance(body).isOverlapped) return;
+
+        GrimmchildGift.Grant(pd);
+        UiManager.InternalChatBox?.AddMessage(CharmName(40, 0));
+    }
 
     internal void WatchRitual(PlayMakerFSM control) {
         _ritual = control;

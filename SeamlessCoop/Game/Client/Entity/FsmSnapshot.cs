@@ -11,6 +11,7 @@ namespace Hkmp.Game.Client.Entity;
 /// </summary>
 internal class FsmSnapshot {
     internal bool Stagger { get; set; }
+    internal bool Resample { get; set; }
 
     // HKMultiplayerMOD EnemySync.Reference / Resolve (f982e76b, MIT).
     // The controller's FindChild actions enumerate the fixed local roles.

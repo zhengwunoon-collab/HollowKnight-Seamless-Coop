@@ -12,7 +12,7 @@ namespace SeamlessCoop.Setup;
 // Same PR164 post-build and early redirection as the qualified Profile.ps1.
 // No game-derived assemblies are included in the distribution.
 internal static class PlatformBuild {
-    internal const string Views = "SeamlessViews.bin";
+    internal const string Views = Hkmp.Support.ViewIndex.FileName;
     internal const string Profile = @"SeamlessCoopSteam\Profile";
     internal const string ModDir = @"Mods\SeamlessCoop\";
     private const string Getter = "System.String UnityEngine.Application::get_persistentDataPath()";
@@ -105,8 +105,16 @@ internal static class PlatformBuild {
         bool CurrentViews() {
             if (!File.Exists(current)) return false;
             using var file = new BinaryReader(File.OpenRead(current));
-            return file.BaseStream.Length > 8 && file.ReadUInt32() == 0x3232324d &&
-                   file.ReadInt32() is >= 1 and <= 2048;
+            if (file.BaseStream.Length <= 8 || file.ReadUInt32() != 0x3232324d) return false;
+            file.BaseStream.Position = 0;
+            try {
+                // A receipt proves ownership, not that every directory entry
+                // is readable. Use the spectator's bounded reader before reuse.
+                Hkmp.Support.ViewIndex.Read(file);
+                return true;
+            } catch (Exception e) when (e is InvalidDataException or EndOfStreamException) {
+                return false;
+            }
         }
         if (CurrentViews()) {
             // Installer has already verified the receipt and exact base game.

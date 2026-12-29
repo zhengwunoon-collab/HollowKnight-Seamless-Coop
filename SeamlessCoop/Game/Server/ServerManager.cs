@@ -375,6 +375,7 @@ internal abstract partial class ServerManager : IServerManager {
                 ServerUpdatePacketId.ReliableEntityUpdate,
                 (id, data) => { lock (_roomLock) { OnReliableEntityUpdate(id, data); } }
             );
+            _packetManager.ServerSaveLock = _roomLock;
             _packetManager.RegisterServerUpdatePacketHandler<SaveUpdate>(
                 ServerUpdatePacketId.SaveUpdate,
                 (id, data) => { lock (_roomLock) { OnSaveUpdate(id, data); } }
@@ -494,11 +495,16 @@ internal abstract partial class ServerManager : IServerManager {
     /// </summary>
     protected virtual void OnWorldChanged() { }
 
+    // Set under the room lock. Only the managed host can commit a member to
+    // disk. The console server already persists via OnWorldChanged.
+    protected volatile bool MemberSaveDue;
+
     private void OnRest(ushort id, RestCommit rest) {
         if (!_playerData.TryGetValue(id, out var player) || player.Room.Lease == 0 ||
             rest.Room.Visit != player.Room.Visit || (rest.Room.Generation != 0 && rest.Room.Generation != player.Room.Generation) ||
             rest.Sequence <= player.LastRestSequence || !player.RestReceipts.Add(rest.Sequence)) return;
         while (player.RestReceipts.Remove(player.LastRestSequence + 1)) player.LastRestSequence++;
+        player.MatchOffer = null;
         var world = ServerSaveData.OrdinaryWorld;
         lock (world) {
             var changed = world.Refresh();
@@ -525,10 +531,7 @@ internal abstract partial class ServerManager : IServerManager {
     private void OnOwnedArea(ushort id, OwnedArea area) {
         if (!HasContactVisit(id, area.Activation, area.Room, out var player) ||
             _encounters.TryGetValue(player.CurrentScene, out var encounter) && area.Room.Lease < encounter.RetryLease ||
-            area.Kind > AreaKind.CombatAnimation || (area.Kind == AreaKind.CombatAnimation && !OwnedArea.IsCombatAnimation(area.Clip)) || !float.IsFinite(area.X) || !float.IsFinite(area.Y) ||
-            (area.Launch && (!float.IsFinite(area.VelocityX) || !float.IsFinite(area.VelocityY) ||
-                !float.IsFinite(area.Spin) || !float.IsFinite(area.Rotation) ||
-                !float.IsFinite(area.ScaleX) || !float.IsFinite(area.ScaleY)))) return;
+            area.Kind > AreaKind.CombatAnimation || (area.Kind == AreaKind.CombatAnimation && !OwnedArea.IsCombatAnimation(area.Clip)) || !area.HasFinitePose) return;
         if (!player.ConsumedContacts.Add((area.Activation, area.Burst ? (byte)2 : (byte)1, 0))) {
             Logger.Debug($"[T11] duplicate area owner={id} activation={area.Activation}");
             return;
@@ -585,6 +588,12 @@ internal abstract partial class ServerManager : IServerManager {
         ? SaveDataMapping.Instance.PersistentBoolIndices[key]
         : SaveDataMapping.Instance.PlayerDataIndices[BossRoster.ClearFlag(scene)];
 
+    private bool CampaignBossCleared(string scene) =>
+        BossRoster.SupportsAdmission(scene) && !BossRoster.Repeatable(scene) &&
+        ServerSaveData.GlobalSaveData.TryGetValue(BossClearIndex(scene), out var clear) &&
+        (BossRoster.Warrior(scene) ? clear.Length == sizeof(int) && BitConverter.ToInt32(clear, 0) > 0 :
+            clear is [1]);
+
     private void OnArenaParticipation(ushort id, ArenaParticipation presence) {
         if (!_playerData.TryGetValue(id, out var player) || presence.Room.Visit != player.Room.Visit ||
             presence.Room.Generation != player.Room.Generation || presence.Room.Lease == 0 ||
@@ -593,11 +602,7 @@ internal abstract partial class ServerManager : IServerManager {
         var scene = player.CurrentScene;
         _encounters.TryGetValue(scene, out var current);
         if (current != null && (presence.Room.Lease < current.RetryLease || current.Activated && (!presence.Dead || !_arenaLives.TryGetValue(scene, out var ongoing) || !ongoing.Survivors.Contains((id, presence.Room.Visit))))) return;
-        if (BossRoster.SupportsAdmission(scene) && !BossRoster.Supports(scene) &&
-            !BossRoster.Repeatable(scene) && current == null &&
-            ServerSaveData.GlobalSaveData.TryGetValue(BossClearIndex(scene), out var clear) &&
-            (BossRoster.Warrior(scene) ? clear.Length == sizeof(int) && BitConverter.ToInt32(clear, 0) > 0 :
-                clear.Length == 1 && clear[0] == 1)) return;
+        if (current == null && CampaignBossCleared(scene)) return;
         if (!_arenaLives.TryGetValue(scene, out var lives)) _arenaLives[scene] = lives = new();
         if (!lives.Admit(player.AuthKey, id, presence.Room.Visit, presence.Dead)) return;
         if (player.CooperativeChallenges && BossRoster.Godhome(scene)) AdmitChallenge(player, presence.Dead);
@@ -677,6 +682,9 @@ internal abstract partial class ServerManager : IServerManager {
         var boss = player.BossRetry && BossRoster.SupportsAdmission(scene);
         if (!boss && !OrdinaryArenaScenes.HasLocalBattleGates(scene)) return;
         _encounters.TryGetValue(scene, out var previous);
+        // An empty room loses its encounter snapshot, never its campaign
+        // clear. The next simulator must obey the same boundary as admission.
+        if (boss && previous == null && CampaignBossCleared(scene)) return;
         // A participant may take the decoy or finish the wounded Sentinel conversation. Only the current simulator supplies
         // entity membership, terminal health and the final outcome.
         var bottle = scene == "Room_Colosseum_Silver" && progress.State == "Shatter";
@@ -800,8 +808,6 @@ internal abstract partial class ServerManager : IServerManager {
                 CommitWarriorDefeat(BossClearIndex(scene));
             } else if (progress.Activated && progress.Remaining == 0 && !BossRoster.Repeatable(scene) &&
                 CommitEncounterClear(BossClearIndex(scene), true)) {
-                if (BossRoster.CompanionFlag(scene) is { } field)
-                    CommitEncounterClear(SaveDataMapping.Instance.PlayerDataIndices[field]);
                 Logger.Info($"[Boss] cleared {scene} room={player.Room} retry={progress.RetryLease} revision={progress.Revision}");
             }
         } else CommitOrdinaryArenaProgress(scene, player, progress);
@@ -888,6 +894,16 @@ internal abstract partial class ServerManager : IServerManager {
     // Called under the room lock after the native clear and its writer are qualified.
     private bool CommitEncounterClear(ushort index, bool grantStatue = false) {
         if (!TryCommitWorldFlag(index)) return false;
+        // Commit all native readers before the first world checkpoint.
+        var map = SaveDataMapping.Instance;
+        if (map.PersistentBoolIndices.TryGetValue(index, out var key)) {
+            if (SaveDataMapping.BattleFlags.TryGetValue(key, out var field)) CommitReader(map.PlayerDataIndices[field]);
+            if (SaveDataMapping.BattleBodies.TryGetValue(key, out var body)) CommitReader(map.PersistentBoolIndices[body]);
+        }
+
+        void CommitReader(ushort reader) {
+            if (TryCommitWorldFlag(reader)) BroadcastWorldFlag(reader);
+        }
         if (grantStatue && ServerSaveData.StatueFor(index) is { } statue) {
             foreach (var member in CampaignMemberKeys()) ServerSaveData.GrantStatue(member, statue);
         }
@@ -991,6 +1007,9 @@ internal abstract partial class ServerManager : IServerManager {
                 foreach (var rest in visit.Rests) OnRest(id, rest);
                 OnClientLeaveScene(id, new ServerPlayerLeaveScene { SceneName = player.CurrentScene });
             }
+            if (player.Room.Visit == 0)
+                _netServer.GetUpdateManagerForClient(id)?.CompleteLoginRoster(_membershipRevision, _playerData.Count, BossBonus);
+            player.MatchOffer = null;
             player.Room = new RoomStamp(visit.Visit, 0, 0);
             player.FinaleSent = false;
             player.TrialDoor = 0;
@@ -1029,15 +1048,18 @@ internal abstract partial class ServerManager : IServerManager {
             playerData.PendingAdmission = false;
             var record = CampaignMember(playerData.AuthKey);
             ServerSaveData.AdmissionBoundary(record);
+            _netServer.GetUpdateManagerForClient(id)?.TraceSession("member-ready", id, playerData.Room);
             // The world may have advanced after the initial snapshot.
             foreach (var item in record) {
                 if (item.Key == SaveDataMapping.Instance.ClosedFlower && !playerData.MatchOffered) continue;
-                _netServer.GetUpdateManagerForClient(id)?.SetSaveUpdate(item.Key, item.Value);
+                if (item.Key == WarriorEssence.ReceiptIndex) SendEssenceReceipt(playerData, item.Value);
+                else _netServer.GetUpdateManagerForClient(id)?.SetSaveUpdate(item.Key, item.Value);
             }
             OnWorldChanged();
         }
         if (FullSynchronisation && !string.IsNullOrEmpty(newSceneName)) {
             playerData.OccupiedRoomsVisited.TryAdd(newSceneName, 0);
+            if (playerData.GhostClaims) RecordGhostVisit(playerData);
             if (CampaignCityVisit.Scenes.Contains(newSceneName)) {
                 var index = SaveDataMapping.Instance.PersistentBoolIndices[CampaignCityVisit.Key];
                 if (TryCommitWorldFlag(index)) {
@@ -1310,6 +1332,14 @@ internal abstract partial class ServerManager : IServerManager {
             reliableEntityUpdateList,
             playerData.IsSceneHost, playerData.Room, transfer, encounter, ServerSaveData.OrdinaryWorld.Baseline(playerData.CurrentScene), playerData.Id
         );
+        if (playerData.CurrentScene == "Abyss_10")
+            _netServer.GetUpdateManagerForClient(playerData.Id)?.TraceSession(
+                playerData.IsSceneHost ? "dish-owner" : "dish-peer", playerData.Id, playerData.Room, enterSceneList.Count);
+        if (playerData.CooperativeChallenges && playerData.CurrentScene.Contains("#") &&
+            RunOf(playerData.AuthKey) is { } run && run.Room == playerData.CurrentScene)
+            _netServer.GetUpdateManagerForClient(playerData.Id)?.TraceSession(
+                playerData.IsSceneHost ? "run-owner" : "run-peer", playerData.Id, playerData.Room,
+                enterSceneList.Count, FormattableString.Invariant($" run={run.Id} tier={run.Tier} stage={run.Stage}"));
         if (ServerSaveData.TeammateShadeRecovery) SendShades(playerData);
         if (playerData.BossParticipants &&
             _arenaLives.TryGetValue(playerData.CurrentScene, out var lives)) {
@@ -1406,6 +1436,7 @@ internal abstract partial class ServerManager : IServerManager {
                     var clipId = animationInfos[i].ClipId;
                     if (clipId < (ushort) AnimationClip.DashEnd) {
                         playerData.AnimationId = clipId;
+                        if (playerData.MatchOffer != null && !Seated(playerData)) playerData.MatchOffer = null;
                         break;
                     }
                 }
@@ -1680,7 +1711,8 @@ internal abstract partial class ServerManager : IServerManager {
                  !participants.Survivors.Contains((playerData.Id, playerData.Room.Visit))))
                 entityUpdate.GenericData.RemoveAll(data => data.Type == EntityComponentType.NativeStrike);
             // Dispatch is server-only. Never forward or cache a client-authored dispatch.
-            entityUpdate.GenericData.RemoveAll(data => data.Type == EntityComponentType.OwnedContact);
+            entityUpdate.GenericData.RemoveAll(data => data.Type == EntityComponentType.OwnedContact ||
+                data.Type == EntityComponentType.HazardRespawn && data.Packet.Length != 2);
             if (!playerData.IsSceneHost) {
                 entityUpdate.GenericData.RemoveAll(data => data.Type is EntityComponentType.FsmActivation or
                     EntityComponentType.Velocity or EntityComponentType.GravityScale or EntityComponentType.Collider or
@@ -1748,6 +1780,11 @@ internal abstract partial class ServerManager : IServerManager {
                 var existingData = entityData.GenericData.Find(
                     d => d.Type == type
                 );
+                // HazardRespawnComponent ignores a lower step. Apply the
+                // same ordering to late-entry and promotion snapshots. The
+                // active flag can legitimately change at the current step.
+                if (type == EntityComponentType.HazardRespawn && existingData != null &&
+                    data.ToArray()[0] < existingData.Packet.ToArray()[0]) return;
                 if (existingData == null) {
                     entityData.GenericData.Add(new EntityNetworkData {
                         Type = type,
@@ -2110,7 +2147,6 @@ internal abstract partial class ServerManager : IServerManager {
         _pantheonResults = null;
         _arenaLives.Clear();
         _runs.Clear();
-        _godhomeVitals.Clear();
         _bouts.Clear();
         _travel.Clear();
         _travelRevision = 0;
@@ -2301,6 +2337,18 @@ internal abstract partial class ServerManager : IServerManager {
         // Check the last seat and unique identity under the same lock as publication.
         ServerPlayerData playerData;
         lock (_roomLock) {
+            var connection = netServerClient.ConnectionManager;
+            var matchExtras = keyPayments && connection.GiftsOffered && connection.MatchOffered && connection.MatchExtrasOffered;
+            var royalMatch = matchExtras && connection.PeerMatchOffered && connection.RoyalMatchOffered;
+            // Only identities needing a newer native reader are restricted:
+            // achievement provenance or the already-owned Palace half.
+            if (keyPayments && (!matchExtras && MatchedMap(clientInfo.AuthKey) ||
+                !royalMatch && ServerSaveData.PlayerSaveData.TryGetValue(clientInfo.AuthKey, out var royalRecord) &&
+                (MatchProgress.NeedsPalaceReader(royalRecord) || MatchProgress.CharmGuard(royalRecord) != 0))) {
+                serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+                serverInfo.ConnectionRejectedMessage = RoomStamp.ProtocolMismatch;
+                return;
+            }
             if (_playerData.Count >= SessionPopulation.Capacity) {
                 serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
                 serverInfo.ConnectionRejectedMessage = SystemText.Wire("sessionFull");
@@ -2311,6 +2359,7 @@ internal abstract partial class ServerManager : IServerManager {
             foreach (var existingPlayerData in _playerData.Values) {
                 // One writer per campaign wallet, including reconnects under a different name.
                 if (keyPayments && existingPlayerData.AuthKey == clientInfo.AuthKey) {
+                    netServerClient.UpdateManager.TraceSession("member-busy", netServerClient.Id);
                     serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
                     serverInfo.ConnectionRejectedMessage = FileUtil.LoadObjectFromEmbeddedJson<string>(
                         "Hkmp.Resource.campaign-member-message.json");
@@ -2384,7 +2433,10 @@ internal abstract partial class ServerManager : IServerManager {
                 OnWorldChanged();
                 Logger.Info($"[T29] owner reconnect settled peer={netServerClient.Id}");
             }
+            if (OwnsLocalSaveCampaign) ServerSaveData.ResumeSeer(clientInfo.AuthKey);
             serverInfo.CurrentSave = ServerSaveData.GetCurrentSaveData(clientInfo.AuthKey);
+            if (ServerSaveData.IsSet(serverInfo.CurrentSave.SaveData, SaveDataMapping.Instance.PlayerDataIndices["hasShadowDash"]))
+                netServerClient.UpdateManager.TraceSession("cloak-resume", playerData.Id);
             playerData.ProductVersion = FullSynchronisation ? netServerClient.ConnectionManager.ProductVersion : null;
             var latest = playerData.ProductVersion;
             // Apply the same visit-local view to a new login, never to the saved world.
@@ -2404,6 +2456,8 @@ internal abstract partial class ServerManager : IServerManager {
             playerData.RoomViewOffered = FullSynchronisation && netServerClient.ConnectionManager.RoomViewOffered;
             if (playerData.RoomViewOffered) serverInfo.CurrentSave.SaveData[RoomFrame.Index] = [1];
             playerData.PendingAdmission = keyPayments && !ServerSaveData.PlayerSaveData.ContainsKey(clientInfo.AuthKey);
+            if (keyPayments)
+                netServerClient.UpdateManager.TraceSession(playerData.PendingAdmission ? "member-new" : "member-known", playerData.Id);
             if (playerData.PendingAdmission) ServerSaveData.AdmissionBoundary(serverInfo.CurrentSave.SaveData);
             playerData.MixedQuests = FullSynchronisation && netServerClient.ConnectionManager.MixedQuestsOffered;
             if (playerData.MixedQuests) {
@@ -2425,6 +2479,9 @@ internal abstract partial class ServerManager : IServerManager {
                 playerData.WarriorRewards = netServerClient.ConnectionManager.EssenceOffered;
                 playerData.StoryFinale = netServerClient.ConnectionManager.FinaleOffered;
                 playerData.MatchOffered = netServerClient.ConnectionManager.MatchOffered;
+                playerData.MatchExtrasOffered = matchExtras;
+                playerData.PeerMatchOffered = matchExtras && connection.PeerMatchOffered;
+                playerData.RoyalMatchOffered = royalMatch;
                 if (playerData.MatchOffered) serverInfo.CurrentSave.SaveData[MatchLevel.Index] = MatchSettings(playerData);
             }
             playerData.CooperativeChallenges = playerData.MixedQuests && playerData.BossRetry &&
@@ -2437,6 +2494,10 @@ internal abstract partial class ServerManager : IServerManager {
                 foreach (var record in Finale.Records) serverInfo.CurrentSave.SaveData.Remove(record);
             }
             if (playerData.WarriorRewards) {
+                playerData.GhostClaims = connection.GhostClaimsOffered;
+                playerData.Graves = playerData.GhostClaims && connection.GravesOffered && PublishGrave != null;
+                if (playerData.GhostClaims)
+                    serverInfo.CurrentSave.SaveData[WarriorEssence.OfferIndex] = playerData.Graves ? [3] : [2];
                 serverInfo.CurrentSave.SaveData[WarriorEssence.ReceiptIndex] =
                     BitConverter.GetBytes(WarriorEssence.Receipt(serverInfo.CurrentSave.SaveData));
             } else {
@@ -2451,6 +2512,7 @@ internal abstract partial class ServerManager : IServerManager {
             PublishDecision(StoryBallot.Outcome.Rejected);
             _playerData[netServerClient.Id] = playerData;
             serverInfo.Population = PublishPopulation();
+            if (FullSynchronisation) netServerClient.UpdateManager.BeginLoginRoster(_membershipRevision);
         }
         
         try {
@@ -2653,7 +2715,9 @@ internal abstract partial class ServerManager : IServerManager {
             return;
         }
 
-        if (playerData.PendingAdmission || packet.SaveDataIndex == SaveDataMapping.Instance.ClosedFlower) return;
+        if (playerData.PendingAdmission || packet.SaveDataIndex == SaveDataMapping.Instance.ClosedFlower ||
+            packet.SaveDataIndex == SaveDataMapping.Instance.MatchedMap ||
+            packet.SaveDataIndex == SaveDataMapping.Instance.MatchedCharms) return;
         if (packet.SaveDataIndex == GodhomeDoor.Index) {
             OnGodhomeDoor(playerData, packet.Value);
             return;
@@ -2693,6 +2757,10 @@ internal abstract partial class ServerManager : IServerManager {
         if (Array.IndexOf(Finale.Records, packet.SaveDataIndex) >= 0) return;
         if (packet.SaveDataIndex == GeoGift.Index) {
             SettleGift(playerData, GeoGift.Read(packet.Value));
+            return;
+        }
+        if (packet.SaveDataIndex == WarriorEssence.OfferIndex) {
+            QueueGrave(playerData, packet.Value);
             return;
         }
         if (packet.SaveDataIndex == WarriorEssence.ReceiptIndex) {
@@ -2781,7 +2849,7 @@ internal abstract partial class ServerManager : IServerManager {
                 pdVarName is "pooedFragileHeart" or "pooedFragileGreed" or "pooedFragileStrength") return;
             if (!playerData.MixedQuests && SaveDataMapping.Instance.MixedFields.Contains(packet.SaveDataIndex)) return;
             if (!playerData.PersonalJournal && SaveDataMapping.Instance.RequiresJournalOffer(packet.SaveDataIndex, pdVarName)) return;
-            if (playerData.WarriorRewards && (pdVarName == WarriorEssence.Balance || DreamWake.Personal(pdVarName))) return;
+            if (playerData.WarriorRewards && (pdVarName == WarriorEssence.Balance || DreamWake.Personal(pdVarName, playerData.GhostClaims))) return;
             if (WarriorEssence.Warriors.TryGetValue(pdVarName, out var warrior) &&
                 HandleAbsorption(playerData, packet, warrior)) return;
             
@@ -2807,7 +2875,8 @@ internal abstract partial class ServerManager : IServerManager {
             }
 
             if (persistentItemData == SaveDataMapping.VesselClear || persistentItemData == SaveDataMapping.HiveClear ||
-                FullSynchronisation && persistentItemData == SaveDataMapping.BattleKey(persistentItemData.SceneName)) return;
+                FullSynchronisation && (persistentItemData == SaveDataMapping.BattleKey(persistentItemData.SceneName) ||
+                    SaveDataMapping.BattleBodies.ContainsValue(persistentItemData))) return;
             if (playerData.MixedQuests && playerData.NailEconomyOffered &&
                 NailEconomy.IsPaidMachine(persistentItemData.SceneName, persistentItemData.Id)) return;
             if (persistentItemData == CampaignCityVisit.Key || persistentItemData == SaveDataMapping.GrimmAudience)
@@ -2955,12 +3024,12 @@ internal abstract partial class ServerManager : IServerManager {
                 ServerSaveData.PlayerSaveData[playerData.AuthKey] = playerSaveData;
             }
             destination = playerSaveData;
-            if (playerData.MatchOffered && pdVarName != null) {
+            // Permanent gains belong to the campaign member even on a legacy
+            // connection that did not negotiate the bench menu.
+            if ((playerData.MatchOffered || OwnsLocalSaveCampaign) && pdVarName != null) {
                 if (MatchProgress.Permanent(pdVarName) && packet.Value is not [1] &&
-                    ServerSaveData.IsSet(playerSaveData, packet.SaveDataIndex)) return;
-                if (pdVarName is "maxHealthBase" or "MPReserveMax" or "nailSmithUpgrades" or "nailDamage" or
-                        "charmSlots" or "fireballLevel" or "quakeLevel" or "screamLevel" &&
-                    (packet.Value.Length != 4 || BitConverter.ToInt32(packet.Value, 0) < ReadPersonalInt(playerData.AuthKey, pdVarName))) return;
+                    (packet.Value is not [0] || ServerSaveData.IsSet(playerSaveData, packet.SaveDataIndex))) return;
+                if (!MatchProgress.AcceptPersonalLevel(pdVarName, packet.Value, playerSaveData, packet.SaveDataIndex)) return;
             }
 
             // A delayed personal snapshot must not reopen a milestone or undo a kill.
@@ -2985,15 +3054,13 @@ internal abstract partial class ServerManager : IServerManager {
                 }
             }
             if (pdVarName == "royalCharmState" && (packet.Value.Length != sizeof(int) ||
-                BitConverter.ToInt32(packet.Value, 0) is < 0 or > 4 ||
-                playerSaveData.TryGetValue(packet.SaveDataIndex, out var previousRoyal) &&
-                BitConverter.ToInt32(packet.Value, 0) < BitConverter.ToInt32(previousRoyal, 0))) return;
+                !MatchProgress.RoyalTransition(playerSaveData, BitConverter.ToInt32(packet.Value, 0)))) return;
             if (journal && pdVarName.StartsWith("kills", StringComparison.Ordinal) &&
                 (packet.Value.Length != sizeof(int) || playerSaveData.TryGetValue(packet.SaveDataIndex, out var left) &&
                  BitConverter.ToInt32(packet.Value, 0) > BitConverter.ToInt32(left, 0))) return;
             if ((journal && pdVarName.StartsWith("killed", StringComparison.Ordinal) ||
                  pdVarName?.StartsWith("dreamReward", StringComparison.Ordinal) == true ||
-                 pdVarName is "gotKingFragment" or "gotQueenFragment" or "gotShadeCharm" or "xunRewardGiven" or
+                 pdVarName is "gotKingFragment" or "gotQueenFragment" or "gotCharm_36" or "gotShadeCharm" or "xunRewardGiven" or
                      "fragileHealth_unbreakable" or "fragileGreed_unbreakable" or "fragileStrength_unbreakable" or
                      "hunterRewardOffered" or "hasHuntersMark" or "finalGrubRewardCollected" or "mothDeparted" or
                      "slugEncounterComplete") &&
@@ -3035,11 +3102,15 @@ internal abstract partial class ServerManager : IServerManager {
             packet.Value = EncodeUtil.EncodeSaveDataValue(merged);
         }
 
-        if (pdVarName == "hasShadowDash" && playerSpecific && packet.Value is [1] &&
-            playerData.CurrentScene == "Abyss_10" && !ServerSaveData.IsSet(destination, packet.SaveDataIndex))
-            _netServer.GetUpdateManagerForClient(id)?.TraceSession(playerData.IsSceneHost ? "cloak-owner" : "cloak-peer", id);
-
+        var cloak = pdVarName == "hasShadowDash" && playerSpecific && packet.Value is [1] &&
+                    !ServerSaveData.IsSet(destination, packet.SaveDataIndex);
+        if (playerSpecific && pdVarName != null && OwnsLocalSaveCampaign && !OwnsLocalSave(playerData.AuthKey) &&
+            MatchProgress.NeedsCheckpoint(pdVarName, packet.Value, destination, packet.SaveDataIndex))
+            MemberSaveDue = true;
         destination[packet.SaveDataIndex] = packet.Value;
+        if (cloak) _netServer.GetUpdateManagerForClient(id)?.TraceSession(
+            playerData.CurrentScene != "Abyss_10" ? "cloak-elsewhere" :
+            playerData.IsSceneHost ? "cloak-owner" : "cloak-peer", id, playerData.Room);
         // A remote Switch Control can enter Hit directly, skipping Player Data?.
         // Commit the downstream reader with the validated shared activation.
         if (persistentItemData != null && SaveDataMapping.SwitchFlags.TryGetValue(persistentItemData, out var field)) {

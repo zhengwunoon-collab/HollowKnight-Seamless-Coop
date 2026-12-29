@@ -23,6 +23,7 @@ internal sealed class GodhomeEntry {
     private ulong _login;
     private uint _request;
     private Ticket _offer, _run;
+    private byte[] _pendingDoor;
     private BossStatue _statue;
     private BossSequenceDoor _door;
     private BossChallengeUI _statueMenu;
@@ -81,6 +82,7 @@ internal sealed class GodhomeEntry {
 
     private void Clear() {
         _offer = default;
+        _pendingDoor = null;
         _statue = null;
         _door = null;
         _statueMenu = null;
@@ -202,10 +204,32 @@ internal sealed class GodhomeEntry {
                     if (buttons[i].Selected != ((offer.Choice & 1 << i) != 0)) buttons[i].OnSubmit(null);
             } finally { _applying = false; }
         }
+        // Proceed clears selection before Begin. If a teammate started first,
+        // the server returns a revised offer for review. Restore the native
+        // first control without accepting the new attempt on the player's behalf.
+        if (_doorMenu && EventSystem.current && !EventSystem.current.currentSelectedGameObject &&
+            _doorMenu.GetComponent<CanvasGroup>().interactable)
+            EventSystem.current.SetSelectedGameObject(_doorMenu.boundNailButton.gameObject);
+    }
+
+    internal void FinishVisit() {
+        if (_pendingDoor == null) return;
+        var pending = _pendingDoor;
+        _pendingDoor = null;
+        Receive(pending);
     }
 
     internal void Receive(byte[] bytes) {
-        if (_login == 0 || !GodhomeDoor.Read(bytes, _login, _net.UpdateManager.Room, out var ticket)) return;
+        if (_login == 0) return;
+        var updates = _net.UpdateManager;
+        if (updates.Room.Generation == 0) {
+            // The reliable redirect can precede the baseline. Revalidate its
+            // login, visit and generation once that exact room is ready.
+            if (_run.Attempt != 0 && GodhomeDoor.Pending(bytes, _login, updates.PendingVisit))
+                _pendingDoor = bytes;
+            return;
+        }
+        if (!GodhomeDoor.Read(bytes, _login, updates.Room, out var ticket)) return;
         if (bytes[0] == Ready) {
             if (_run.Attempt != ticket.Attempt || !_restExit || !_readyKnight) return;
             _released = true;
@@ -222,6 +246,7 @@ internal sealed class GodhomeEntry {
             return;
         }
         if (bytes[0] == Resume && ticket.Attempt == _run.Attempt) {
+            if (!_rejoining && ticket.Stage <= _run.Stage) return;
             _run = ticket;
             if (_rejoining) {
                 Reenter(SceneUtil.GetCurrentSceneName());
@@ -336,7 +361,7 @@ internal sealed class GodhomeEntry {
                 .FirstOrDefault(d => d.gameObject.scene.name == foyer && d.playerDataString == field);
             if (!door || Tier(field) == 5 && PlayerData.instance.royalCharmState != 4) return;
             PlayerData.instance.SetString("bossReturnEntryGate", door.dreamReturnGate.name);
-            ChangeStage(door.bossSequence, _run);
+            ChangeStage(door.bossSequence, _run, true);
         } else {
             var statue = Resources.FindObjectsOfTypeAll<BossStatue>().FirstOrDefault(s =>
                 s.gameObject.scene.name == foyer && (s.statueStatePD == field || s.dreamStatueStatePD == field));
@@ -368,11 +393,25 @@ internal sealed class GodhomeEntry {
         arena.DoDreamReturn();
     }
 
-    private void ChangeStage(BossSequence sequence, Ticket ticket) {
-        var field = SaveDataMapping.Instance.PlayerDataIndices[ticket.Field];
-        _boss.AdvanceGodhomeReturn(sequence.GetSceneAt(ticket.Stage), (ticket.Flags & NextLife) != 0);
-        BossSequenceController.SetupNewSequence(sequence, (Bindings) ticket.Choice, field, ticket.Stage);
-        Load(sequence.GetSceneAt(ticket.Stage));
+    private void ChangeStage(BossSequence sequence, Ticket ticket, bool reenter = false) {
+        var room = sequence.GetSceneAt(ticket.Stage);
+        _boss.AdvanceGodhomeReturn(room, (ticket.Flags & NextLife) != 0);
+        if (reenter) {
+            var field = SaveDataMapping.Instance.PlayerDataIndices[ticket.Field];
+            BossSequenceController.SetupNewSequence(sequence, (Bindings) ticket.Choice, field, ticket.Stage);
+        } else {
+            ContinueSequence(ticket.Stage, (ticket.Flags & Damaged) != 0);
+        }
+        Load(room);
+    }
+
+    private static void ContinueSequence(int stage, bool damaged) {
+        // Native FinishBossScene advances the index and reinstalls the setup
+        // callback. Starting a fresh sequence here would rebind an already
+        // empty charm list and replace the equipment saved at the door.
+        Modding.ReflectionHelper.SetField<int>(typeof(BossSequenceController), "bossIndex", stage);
+        BossSequenceController.KnightDamaged |= damaged;
+        Modding.ReflectionHelper.CallMethod(typeof(BossSequenceController), "SetupBossScene");
     }
 
     private static void Load(string room) {

@@ -21,8 +21,8 @@ internal abstract class UdpUpdateManager {
     public const int AckSize = 64;
 
     // Keep the log origin non-generic for the support report's strict header parser.
-    protected static void Record(string step, bool steam, int slot, int rx, int tx) {
-        Logger.Info(FormattableString.Invariant($"[SessionCheck] {DateTime.UtcNow:HHmmssfff} {step} {(steam ? "steam" : "udp")} slot={slot} rxMs={rx} txMs={tx}"));
+    protected static void Record(string step, bool steam, int slot, int rx, int tx, string details = "") {
+        Logger.Info(FormattableString.Invariant($"[SessionCheck] {DateTime.UtcNow:HHmmssfff} {step} {(steam ? "steam" : "udp")} slot={slot} rxMs={rx} txMs={tx}{details}"));
     }
 }
 
@@ -41,10 +41,11 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
 
     // Elapsed time since a valid update (or timeout reset) and a local send attempt.
     // No peer identifiers or payloads. Slots are temporary server-side numbers.
-    internal void TraceSession(string step, int slot = -1) {
+    internal void TraceSession(string step, int slot = -1, RoomStamp? room = null, int peers = 0, string context = "") {
         var sent = _lastSend;
         Record(step, ReliableSend != null, slot, SilenceMs,
-            sent == 0 ? -1 : System.Math.Max(0, unchecked(Environment.TickCount - sent)));
+            sent == 0 ? -1 : System.Math.Max(0, unchecked(Environment.TickCount - sent)),
+            (room is { } r ? FormattableString.Invariant($" visit={r.Visit} generation={r.Generation} lease={r.Lease} peers={peers}") : "") + context);
     }
     private int _timeout;
     internal int SilenceMs => System.Math.Max(0, unchecked(Environment.TickCount - _lastReceive));
@@ -142,6 +143,7 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     // HKMP may split a length-prefixed update across multiple sends. Keep these on
     // one ordered reliable Steam channel, including the first slice and acknowledgements.
     internal Action<byte[], int, int> ReliableSend { get; set; }
+    internal Transport.SteamWriter SteamWriter { get; set; }
     internal Transport.SteamTiming Timing { get; set; }
 
     /// <summary>
@@ -158,6 +160,8 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
             return (window.Datagrams, window.AckTimeouts, window.BytesSent);
         }
     }
+
+    internal int TrackedPackets => _udpCongestionManager.TrackedPackets;
 
     public int AverageRtt => (int) System.Math.Round(_udpCongestionManager.AverageRtt);
 
@@ -221,6 +225,7 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
                 _isUpdating = false;
                 DtlsTransport = null;
                 ReliableSend = null;
+                SteamWriter = null;
                 Segments = null;
                 Timing = null;
                 _localSequence = 0;
@@ -255,12 +260,14 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
             packet.DropDuplicateResendData(_receivedQueue.GetCopy());
 
             // Update the latest remote sequence number if applicable
-            if (IsSequenceGreaterThan(sequence, _remoteSequence)) {
+            var advanced = IsSequenceGreaterThan(sequence, _remoteSequence);
+            if (advanced) {
                 ReceivedThrough += unchecked((ushort) (sequence - _remoteSequence));
             }
 
             // Reset the heart beat timer, as we have received a packet and the connection is alive
             _lastReceive = Environment.TickCount;
+            Timing?.Accepted(advanced);
             _heartBeatTimer.Stop();
             if (_heartBeatTimer.Interval != _timeout) _heartBeatTimer.Interval = _timeout;
             _heartBeatTimer.Start();
@@ -275,6 +282,10 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
             return;
         }
 
+        // Keep using the current snapshot during native backpressure. Scene changes,
+        // actions and any other payload still serialize in sequence behind the refusal.
+        if (SteamWriter != null && !SteamWriter.Drain(_timeout) &&
+            (SteamWriter.Failed || CurrentUpdatePacket.OnlyPose)) return;
         var packet = new Packet.Packet();
         TOutgoing updatePacket;
 

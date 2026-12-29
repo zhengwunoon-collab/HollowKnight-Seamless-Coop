@@ -43,7 +43,7 @@ internal sealed class Report {
         "HKMultiplayer", "HollowKnight.Mods", "AdditionalMaps", "QoL", "EnemyRandomizer", "FStats",
         "Core.FsmUtil", "MenuChanger", "MoreSaves", "ModTerminal", "HKMirror", "Osmi", "HutongGames"
     };
-    private static readonly Regex Version = new(@"\A(?:0|[1-9][0-9]?)\.[0-9]{1,3}\.[0-9]{1,5}(?:-rc\.[0-9]{1,4})?\z");
+    private static readonly Regex Version = new(@"\A(?:0|[1-9][0-9]?)\.[0-9]{1,3}\.[0-9]{1,5}(?:-rc\.[0-9]{1,4}(?:\+private\.[A-Z](?:\.[1-9][0-9]?)?)?)?\z");
     private static readonly Regex ApiVersion = new(@"\A1\.[0-9]\.[0-9]{4,5}(?:\.0)?-[0-9]{1,4}\z");
     private const string Unity = "8f2d601f8d3c7f4d29d80ba786c0be873102bb7e6041eb03964a90b99724d90b";
     internal string Body { get; private set; }

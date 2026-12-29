@@ -8,7 +8,22 @@ namespace Hkmp.Game.Client.Entity;
 // Bar construction, fill and viewport bounds adapted from HKMultiplayerMOD
 // BossBar and HudCanvas (MIT, see THIRD_PARTY.md).
 internal sealed class BossHealthBars {
-    internal bool Enabled { get; set; }
+    private bool _enabled;
+
+    // Discovery runs once when the room or wave is built. Only its presentation
+    // depends on the local setting, which can change at any point in the fight.
+    internal bool Enabled {
+        get => _enabled;
+        set {
+            _enabled = value;
+            if (!value) {
+                foreach (var bar in _bars) {
+                    if (bar.Root) bar.Root.gameObject.SetActive(false);
+                }
+            }
+        }
+    }
+
     private sealed class Bar {
         public Entity Entity;
         public HealthManager Host, Replica;
@@ -20,7 +35,6 @@ internal sealed class BossHealthBars {
     private readonly List<Bar> _bars = new();
 
     internal void Track(Entity entity) {
-        if (!Enabled) return;
         var health = entity.Object.Host.GetComponent<HealthManager>();
         var bar = new Bar { Entity = entity, Host = health, Replica = entity.Object.Client.GetComponent<HealthManager>(), Maximum = health.hp };
         // While exposed the head supersedes its temporarily refilling shell.
@@ -29,6 +43,7 @@ internal sealed class BossHealthBars {
     }
 
     internal void Update(bool host, bool admitted, bool showingSpectatorControls) {
+        if (!Enabled) return;
         bool visible = false;
         foreach (var bar in _bars) {
             var hp = host ? bar.Host : bar.Replica;

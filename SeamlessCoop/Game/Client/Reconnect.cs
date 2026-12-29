@@ -26,25 +26,37 @@ internal partial class ClientManager {
 
     private void UpdateReconnect() {
         if (!_retrying) return;
+        var ready = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "Menu_Title" &&
+            !Hkmp.Game.Server.Save.CampaignFiles.Active;
         if (_retryAt == 0) {
-            if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != "Menu_Title" ||
-                UIManager.instance.menuState != MainMenuState.MAIN_MENU) return;
-            _uiManager.ShowReconnect(CancelReconnect);
+            var menu = UIManager.instance;
+            // ShowMainMenuHome sets MAIN_MENU before the title is interactive.
+            if (!ready || !menu || menu.menuState != MainMenuState.MAIN_MENU || menu.IsAnimatingMenus ||
+                menu.IsFadingMenu || !menu.mainMenuScreen || !menu.mainMenuScreen.interactable) return;
+            var retry = _retryJoin;
             _retryAt = Time.realtimeSinceStartup + ReconnectDelay;
+            _uiManager.ShowReconnect(CancelReconnect, () => _retrying && _retryJoin == retry);
+            return;
+        }
+        if (!ready) {
+            CancelReconnect();
             return;
         }
         if (Time.realtimeSinceStartup < _retryAt) return;
         _retryAt = float.PositiveInfinity;
         Logger.Info($"Reconnecting ({++_attempt}/{MaxReconnectAttempts})");
+        _netClient.UpdateManager.TraceSession("retry-start");
         _uiManager.ReconnectAttempt(_attempt, MaxReconnectAttempts);
         _retryJoin();
     }
 
     private void CancelReconnect() {
         if (!_retrying) return;
-        if (_attempt != 0) _netClient.Disconnect();
+        if (_netClient.ConnectionStatus == Hkmp.Networking.Client.ClientConnectionStatus.Connecting)
+            _netClient.Disconnect();
         _retryJoin = null;
         EndReconnect();
+        _netClient.UpdateManager.TraceSession("retry-cancelled");
         Logger.Info("Reconnect cancelled");
     }
 
@@ -52,6 +64,6 @@ internal partial class ClientManager {
         if (!_retrying) return;
         _retrying = false;
         MonoBehaviourUtil.Instance.OnUpdateEvent -= UpdateReconnect;
-        if (!_netClient.IsConnected) _uiManager.CloseReconnect();
+        if (_retryAt != 0 && !_netClient.IsConnected) _uiManager.CloseReconnect();
     }
 }

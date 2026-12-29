@@ -169,10 +169,28 @@ internal class SaveDataMapping {
         BossRoster.VesselRoom => VesselClear,
         BossRoster.HiveRoom => HiveClear,
         BossRoster.WatcherRoom => WatcherClear,
-        BossRoster.EnragedRoom or BossRoster.GardensRoom or BossRoster.NoskRoom or
+        BossRoster.GuardianRoom or BossRoster.EnragedRoom or BossRoster.GardensRoom or BossRoster.NoskRoom or
             BossRoster.CollectorRoom or BossRoster.GruzRoom or BossRoster.MawlekRoom =>
             new PersistentItemKey { SceneName = room, Id = "Battle Scene" },
         _ => null
+    };
+
+    // Two world readers for one permanent victory. In particular, the
+    // Mines_18 additive loader uses Battle Scene, not the rematch prerequisite
+    // defeatedMegaBeamMiner. Personal Journal kills are never evidence here.
+    internal static readonly Dictionary<PersistentItemKey, string> BattleFlags = new() {
+        [BattleKey(BossRoster.GuardianRoom)] = BossRoster.GuardianClear,
+        [BattleKey(BossRoster.CollectorRoom)] = "collectorDefeated",
+        [BattleKey(BossRoster.MawlekRoom)] = "mawlekDefeated",
+        [BattleKey(BossRoster.GruzRoom)] = "giantFlyDefeated"
+    };
+
+    // HealthManager saves its own isDead bit on these permanent actors.
+    // It is an effect of the encounter clear, never a source of victory.
+    internal static readonly Dictionary<PersistentItemKey, PersistentItemKey> BattleBodies = new() {
+        [BattleKey(BossRoster.GuardianRoom)] = new() { SceneName = BossRoster.GuardianRoom, Id = "Mega Zombie Beam Miner (1)" },
+        [BattleKey(BossRoster.EnragedRoom)] = new() { SceneName = BossRoster.EnragedRoom, Id = "Zombie Beam Miner Rematch" },
+        [BattleKey(BossRoster.MawlekRoom)] = new() { SceneName = BossRoster.MawlekRoom, Id = "Mawlek Body" }
     };
 
     // Non-wave Battle Control rooms whose Activate quick-opens an initially
@@ -210,6 +228,8 @@ internal class SaveDataMapping {
     internal readonly List<ushort> TowerBottles = new();
     internal readonly HashSet<ushort> MixedFields = new();
     internal ushort ClosedFlower { get; private set; }
+    internal ushort MatchedMap { get; private set; }
+    internal ushort MatchedCharms { get; private set; }
 
     // HKMultiplayerMOD CharacterData.Numbered and its fragile charm range
     // (MIT, Yesid Robayo). Append after all previous v25 indices.
@@ -225,6 +245,12 @@ internal class SaveDataMapping {
     internal void RemoveLegacyPersonalFields(Dictionary<ushort, byte[]> data) {
         foreach (var index in JournalFields) data.Remove(index);
         foreach (var index in MixedFields) data.Remove(index);
+        // A stale world image cannot supply a fragment, ending or P5 qualification.
+        data.Remove(PlayerDataIndices["royalCharmState"]);
+        data.Remove(PlayerDataIndices["gotKingFragment"]);
+        data.Remove(PlayerDataIndices["gotQueenFragment"]);
+        data.Remove(PlayerDataIndices["gotCharm_36"]);
+        data.Remove(PlayerDataIndices["equippedCharm_36"]);
     }
 
     // Audited persistent Switch Control family with three OPEN targets. Unlike the
@@ -583,6 +609,16 @@ internal class SaveDataMapping {
         PersistentBoolIndices.Add(LurkerClear, index++);
         PersistentBoolVarProperties.Add(Myla, new VarProperties { Sync = true, SyncType = SyncType.Server });
         PersistentBoolIndices.Add(Myla, index++);
+
+        // Server-only provenance. Never put this virtual item into a native scene.
+        var matched = new PersistentItemKey { SceneName = "SeamlessCampaign", Id = "MatchedMap" };
+        MatchedMap = index++;
+        PersistentBoolIndices.Add(matched, MatchedMap);
+        PersistentBoolVarProperties.Add(matched, new VarProperties { SyncType = SyncType.Player });
+        var charms = new PersistentItemKey { SceneName = "SeamlessCampaign", Id = "MatchedCharms" };
+        MatchedCharms = index++;
+        PersistentIntIndices.Add(charms, MatchedCharms);
+        PersistentIntVarProperties.Add(charms, new VarProperties { SyncType = SyncType.Player });
 
         void Journal(string name) {
             var properties = PlayerDataVarProperties[name];

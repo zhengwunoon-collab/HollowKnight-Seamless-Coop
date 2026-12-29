@@ -33,7 +33,7 @@ internal sealed class SteamSession : IDisposable {
     internal bool Invited => _invitation != 0;
     internal SteamTiming Timing => (_platform as ISteamTiming)?.Timing;
     internal string Nickname => (_platform as ISteamProfile)?.Nickname;
-    internal bool CanInvite => Hosting && Valid() && (_platform as ISteamProfile)?.Overlay != false;
+    internal bool CanInvite => Hosting && InvalidReason() == null && (_platform as ISteamProfile)?.Overlay != false;
     internal bool Online => _platform.Online;
     internal event Action Lost;
     internal event Action InvitationReceived;
@@ -111,13 +111,17 @@ internal sealed class SteamSession : IDisposable {
         }
     }
 
-    private bool Valid() => Online && _platform.Lobby == _lobby && _platform.Owner == _owner &&
-        _platform.InLobby(_owner) && _platform.InLobby(_platform.LocalId);
+    private string InvalidReason() =>
+        !Online ? "offline" : _platform.Lobby != _lobby ? "lobby-changed" : _platform.Owner != _owner ? "owner-changed" :
+        !_platform.InLobby(_owner) ? "owner-left" : !_platform.InLobby(_platform.LocalId) ? "local-left" : null;
 
     internal void Update() {
         if (Client == null) return;
-        if (!Valid() || Client.Overflow) {
-            Trace(Client.Overflow ? "overflow" : "lost");
+        var failure = InvalidReason();
+        if (Client.Writer?.Failed == true) failure = "link-failed";
+        if (failure != null || Client.Overflow) {
+            if (Client.Writer != null) Client.Writer.Failed = true;
+            Trace(Client.Overflow ? "overflow" : failure);
             Lost?.Invoke();
             Close();
             return;
@@ -126,7 +130,7 @@ internal sealed class SteamSession : IDisposable {
         Timing?.Frame();
         Server?.ReapDepartures();
         Client?.Poll();
-        for (var i = 0; i < 64 && Client != null; i++) {
+        for (var i = 0; i < SteamFrame.BatchSize && Client != null; i++) {
             var length = _platform.Receive(_buffer, out var peer);
             if (length < 0) break;
             if (length == 0) {

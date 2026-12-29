@@ -91,6 +91,7 @@ internal class PingInterface {
             }
             if (next != warning && (next > warning && gap >= 1500 ||
                     Time.realtimeSinceStartup - since >= (next == 0 ? 3f : 1f))) {
+                netClient.UpdateManager.TracePlay(next == 2 ? "link-stalled" : next == 1 ? "link-weak" : "link-back");
                 if (netClient.UpdateManager.Timing != null)
                     Networking.Transport.SteamSession.Trace($"health={next} ack={ping} gap={gap}");
                 else Logging.Logger.Info(next == 0 ? "[Support] recovered" : "[Support] unstable");

@@ -881,8 +881,8 @@ internal partial class AnimationManager {
             return;
         }
 
-        var clipTime = ReflectionHelper.GetField<tk2dSpriteAnimator, float>(self, "clipTime");
-        var index = (int) clipTime & clip.frames.Length;
+        // Match tk2d's wrapped frame. A native event may already have advanced to another clip.
+        var index = (int) time % clip.frames.Length;
         var frame = clip.frames[index];
 
         if (index == 0 || frame.triggerEvent || AllowedLoopAnimations.Contains(clip.name)) {

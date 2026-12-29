@@ -91,6 +91,9 @@ internal partial class SaveManager {
     /// PlayerData instance that contains the last values of the currently used PlayerData for comparison checking.
     /// </summary>
     private PlayerData _lastPlayerData;
+    // A new character is only committed on the first accepted gameplay visit.
+    // Until then leave the comparison copies intact, including pickup receipts.
+    internal bool AwaitingAdmission;
 
     private Action<PlayerData, PlayerData> _pollSimpleFields;
 
@@ -182,6 +185,11 @@ internal partial class SaveManager {
         On.HutongGames.PlayMaker.Actions.DestroySelf.OnEnter += _saveChanges.KeepBranchReader;
         On.HutongGames.PlayMaker.Actions.SetPlayerDataInt.OnEnter += OnNativeDeathPosition;
         On.HutongGames.PlayMaker.Actions.IncrementPlayerDataInt.OnEnter += OnProgressIncrement;
+        if (Essence?.Graves == true) {
+            _entityManager.Boss.Essence = Essence;
+            On.SceneAdditiveLoadConditional.OnEnable += Essence.LoadGrave;
+            On.HutongGames.PlayMaker.Actions.GetPlayerDataInt.OnEnter += Essence.ReadGrave;
+        }
         if (Essence != null) On.HutongGames.PlayMaker.Actions.PlayerDataIntAdd.OnEnter += Essence.OnNativeGet;
         On.HutongGames.PlayMaker.Actions.SetPlayerDataBool.OnEnter += OnNativeNpcGrant;
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged += OnSceneChanged;
@@ -214,6 +222,11 @@ internal partial class SaveManager {
         On.HutongGames.PlayMaker.Actions.DestroySelf.OnEnter -= _saveChanges.KeepBranchReader;
         On.HutongGames.PlayMaker.Actions.SetPlayerDataInt.OnEnter -= OnNativeDeathPosition;
         On.HutongGames.PlayMaker.Actions.IncrementPlayerDataInt.OnEnter -= OnProgressIncrement;
+        if (Essence?.Graves == true) {
+            _entityManager.Boss.Essence = null;
+            On.SceneAdditiveLoadConditional.OnEnable -= Essence.LoadGrave;
+            On.HutongGames.PlayMaker.Actions.GetPlayerDataInt.OnEnter -= Essence.ReadGrave;
+        }
         if (Essence != null) On.HutongGames.PlayMaker.Actions.PlayerDataIntAdd.OnEnter -= Essence.OnNativeGet;
         Essence = null;
         On.HutongGames.PlayMaker.Actions.SetPlayerDataBool.OnEnter -= OnNativeNpcGrant;
@@ -266,7 +279,11 @@ internal partial class SaveManager {
             if (owner.scene.name == "Town" && PlayerData.instance.destroyedNightmareLantern) {
                 var pd = PlayerData.instance;
                 if (action.State?.Name == "Get Charm") {
-                    if (field == GrimmchildGift.GotCharm && owner.name == "Nymm NPC") pd.CountCharms();
+                    if (field == GrimmchildGift.GotCharm && owner.name == "Nymm NPC") {
+                        // The first charm for someone who arrived after banishment.
+                        pd.hasCharm = true;
+                        pd.CountCharms();
+                    }
                     // Only unpaid returns still follow the ordinary Charm route.
                     foreach (var job in NailEconomy.Divine)
                         if (field == job.Owned && pd.GetBool(job.Held)) pd.SetBool(job.Held, false);
@@ -497,7 +514,7 @@ internal partial class SaveManager {
             _pendingQuestFlags.Clear();
         }
 
-        _pollSimpleFields(pd, _lastPlayerData);
+        if (!AwaitingAdmission) _pollSimpleFields(pd, _lastPlayerData);
     }
 
     private void CheckSimpleField(PlayerData pd, FieldInfo field) {
@@ -769,7 +786,7 @@ internal partial class SaveManager {
         if (Doors.Enabled && (PaidDoor.IsKey(name) || PaidDoor.Find(name) != null)) return;
         if (PersonalJournal && name is "grubsCollected" or "scenesGrubRescued") return;
         if (_entityManager.Shades.Purchase.MixedQuests && name == "flamesCollected") return;
-        if (Essence != null && (name == WarriorEssence.Balance || DreamWake.Personal(name) ||
+        if (Essence != null && (name == WarriorEssence.Balance || DreamWake.Personal(name, Essence.GhostClaims) ||
             WarriorEssence.Warriors.ContainsKey(name) && PlayerData.instance.GetInt(name) == WarriorEssence.Absorbed)) return;
 
         if (!SaveDataMapping.PlayerDataVarProperties.TryGetValue(name, out var varProps)) {
@@ -824,6 +841,16 @@ internal partial class SaveManager {
             return;
         }
 
+        if (name is nameof(PlayerData.respawnScene) or nameof(PlayerData.respawnMarkerName) or nameof(PlayerData.respawnType)) {
+            var pd = PlayerData.instance;
+            _netClient.UpdateManager.SetRespawn(pd.respawnScene, pd.respawnMarkerName, pd.respawnType, (byte) pd.mapZone);
+            _lastPlayerData.respawnScene = pd.respawnScene;
+            _lastPlayerData.respawnMarkerName = pd.respawnMarkerName;
+            _lastPlayerData.respawnType = pd.respawnType;
+            _lastPlayerData.mapZone = pd.mapZone;
+            return;
+        }
+
         Func<byte[]> toUseEncodeFunc;
         // Previous v25 hosts still consume these two counters as deltas.
         var additive = varProps.Additive || !Cutscenes.Enabled && name is ("guardiansDefeated" or "mrMushroomState");
@@ -841,12 +868,15 @@ internal partial class SaveManager {
             index,
             toUseEncodeFunc.Invoke()
         );
+        if (name == nameof(PlayerData.hasShadowDash) && PlayerData.instance.hasShadowDash)
+            _netClient.UpdateManager.TraceSession("cloak-queued", _entityManager.LocalPeer, _netClient.UpdateManager.Room);
     }
 
     /// <summary>
     /// Called every unity update. Used to check for changes in the GeoRock/PersistentInt/PersistentBool FSMs.
     /// </summary>
     private void OnUpdatePersistents() {
+        if (AwaitingAdmission) return;
         using var enumerator = _persistentFsmData.GetEnumerator();
 
         while (enumerator.MoveNext()) {
@@ -973,6 +1003,7 @@ internal partial class SaveManager {
     /// Called every unity update. Used to check for changes in non-primitive variables in the PlayerData.
     /// </summary>
     private void OnUpdateCompounds() {
+        if (AwaitingAdmission) return;
         void CheckUpdates<TVar, TCheck>(
             FieldInfo[] fields,
             Dictionary<string, TCheck> checkDict,
@@ -1200,6 +1231,10 @@ internal partial class SaveManager {
             return;
         }
         if (index == GeoGift.Index) { _entityManager.Shades.Gifts.Receive(value); return; }
+        if (index == WarriorEssence.OfferIndex) {
+            if (Essence?.Graves == true && value is [0]) AbsentEssence.GraveRetry();
+            return;
+        }
         if (index == WarriorEssence.ReceiptIndex) { Essence?.Receive(value); return; }
         if (Doors.Enabled) {
             if (index == KeyPayments.UpdateIndex) { Doors.Receive(value); return; }
@@ -1249,11 +1284,11 @@ internal partial class SaveManager {
             UpdateSaveWithData(index, value);
         }
         var pd = PlayerData.instance;
-        // The native cost is computed by Dream_Abyss and isn't a mapped save field.
-        if (pd.royalCharmState == 4) {
-            pd.charmCost_36 = 0;
-            pd.gotShadeCharm = true;
-        }
+        // Also covers a native host image or reconnect before a campaign reload.
+        if (!pd.hasMap && Server.MatchProgress.HasRegion(pd.GetBoolInternal)) pd.hasMap = true;
+        if (IsHostingServer) ServerSaveData.RetrySeerRewards(pd.GetBoolInternal, name => pd.SetBoolInternal(name, false));
+        RestoreRoyalCost(pd);
+        RestoreFragmentDisplay(pd);
         // The ritual can remove Divine for this Knight only. Banishment closes
         // the tent globally and leaves the native Town return available.
         if (pd.destroyedNightmareLantern) {
@@ -1267,12 +1302,55 @@ internal partial class SaveManager {
             pd.CountGameCompletion();
     }
 
+    // Inventory selects its "none" description from these first-pickup
+    // indicators even when the Knight already has partial pieces. Derive
+    // them locally so old receipts and campaigns use the same reader.
+    private static void RestoreFragmentDisplay(PlayerData pd) {
+        if (pd.heartPieces > 0 || pd.maxHealthBase > 5) pd.heartPieceCollected = true;
+        if (pd.vesselFragments > 0 || pd.MPReserveMax > 0) pd.vesselFragmentCollected = true;
+    }
+
+    // Native Set Full and Dream_Abyss derive this cost. It is not a mapped
+    // field, so apply the same derivation on both receipt and bootstrap.
+    private static void RestoreRoyalCost(PlayerData pd) {
+        if (pd.royalCharmState == 3) pd.charmCost_36 = 5;
+        if (pd.royalCharmState == 4) {
+            pd.charmCost_36 = 0;
+            pd.gotShadeCharm = true;
+        }
+    }
+
+    internal void RestoreOwnerMatch(Server.Save.ModSaveFile.SaveData pending, Dictionary<ushort, byte[]> owner) {
+        if (pending == null) return;
+        var delta = EncodeUtil.ConvertToServerSaveData(pending);
+        if (delta.Any(e => !Server.MatchProgress.SelectedGain(e.Key, e.Value, MatchCategory.All) ||
+            !owner.TryGetValue(e.Key, out var durable) || !durable.SequenceEqual(e.Value))) return;
+        delta.Remove(SaveDataMapping.MatchedMap);
+        delta.Remove(SaveDataMapping.MatchedCharms);
+        foreach (var pair in delta) ApplyMatch(pair.Key, pair.Value);
+        Server.Save.CampaignFiles.OwnerApplied();
+    }
+
     private void ApplyMatch(ushort index, byte[] value) {
         var pd = PlayerData.instance;
-        if (value.Length == sizeof(int) && SaveDataMapping.PlayerDataIndices.TryGetValue(index, out var field) &&
-            field is not ("heartPieces" or "vesselFragments") && pd.GetIntInternal(field) > BitConverter.ToInt32(value, 0)) return;
+        if (SaveDataMapping.PlayerDataIndices.TryGetValue(index, out var field)) {
+            if (field is "scenesMapped" or "scenesVisited") {
+                // Keep unsent local discoveries out of the server baseline. One
+                // room encodes to four bytes too, so merge before comparing ints.
+                var local = pd.GetVariableInternal<List<string>>(field);
+                UpdateSaveWithData(index, value, approvedMatch: true);
+                var received = pd.GetVariableInternal<List<string>>(field);
+                pd.SetVariableInternal(field, received.Union(local).ToList());
+                return;
+            }
+            if (value.Length == sizeof(int) && field is not ("heartPieces" or "vesselFragments") &&
+                pd.GetIntInternal(field) > BitConverter.ToInt32(value, 0)) return;
+        }
         var oldBase = pd.maxHealthBase;
-        UpdateSaveWithData(index, value);
+        UpdateSaveWithData(index, value, approvedMatch: true);
+        if (field is "heartPieces" or "vesselFragments" or "maxHealthBase" or "MPReserveMax")
+            RestoreFragmentDisplay(pd);
+        if (index == SaveDataMapping.PlayerDataIndices["royalCharmState"]) RestoreRoyalCost(pd);
         if (pd.maxHealthBase > oldBase) {
             pd.maxHealth += pd.maxHealthBase - oldBase;
             PlayMakerFSM.BroadcastEvent("UPDATE MAX HEALTH");
@@ -1289,7 +1367,7 @@ internal partial class SaveManager {
     /// <param name="live">Only a live change can start a one-time scene performance.</param>
     /// <exception cref="NotImplementedException">Thrown when the type belonging to the save data cannot be decoded
     /// due to a missing implementation.</exception>
-    private void UpdateSaveWithData(ushort index, byte[] encodedValue, bool live = false) {
+    private void UpdateSaveWithData(ushort index, byte[] encodedValue, bool live = false, bool approvedMatch = false) {
         if (index == SaveDataMapping.ClosedFlower) {
             _closedFlower = true;
             return;
@@ -1450,9 +1528,12 @@ internal partial class SaveManager {
         } else if (SaveDataMapping.PersistentBoolIndices.TryGetValue(index, out itemData)) {
             // As with the Grimm audience, an older committed disappearance
             // can predate the host's local image. Never re-open a native claim.
+            // ProjectGrubCharms restores only the released shiny, never the
+            // pickup itself. The host also needs these two bits on bootstrap.
             if (itemData != SaveDataMapping.GrimmAudience &&
                 !(encodedValue is [1] && (SaveDataMapping.Instance.EssenceGhosts.Contains(index) ||
-                    SaveDataMapping.IsMaggot(itemData))) &&
+                    SaveDataMapping.IsMaggot(itemData) ||
+                    (!live && itemData.SceneName == "Crossroads_38" && itemData.Id is "Reward 10" or "Reward 46"))) &&
                 CheckPlayerSpecificHosting(SaveDataMapping.PersistentBoolVarProperties, itemData)) {
                 return;
             }
@@ -1473,6 +1554,7 @@ internal partial class SaveManager {
                 activated = value
             });
 
+            if (live && value && itemData.Id == "Battle Scene") _entityManager.RestoreWaitingBattle(itemData);
             if (itemData == CampaignCityVisit.Key) _saveChanges.QueueQuestPresentation();
 
             foreach (var persistentFsmData in _persistentFsmData) {
@@ -1521,7 +1603,7 @@ internal partial class SaveManager {
         // Do the checks for whether the player is hosting and the received save data is player specific and should
         // thus be ignored. Returns true if the data should be ignored, false otherwise.
         bool CheckPlayerSpecificHosting<TKey>(Dictionary<TKey, SaveDataMapping.VarProperties> dict, TKey value) {
-            if (!IsHostingServer) {
+            if (!IsHostingServer || approvedMatch) {
                 return false;
             }
 

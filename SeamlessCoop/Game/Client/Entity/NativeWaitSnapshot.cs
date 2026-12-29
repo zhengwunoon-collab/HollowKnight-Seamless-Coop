@@ -148,11 +148,20 @@ internal sealed class NativeWaitSnapshot {
         Publish(fsm, data, waits.ToArray());
     }
 
-    private void Publish(PlayMakerFSM fsm, EntityHostFsmData data, NativeWaitSample[] samples) {
-        var state = fsm.Fsm.ActiveState;
-        _samples = samples;
+    // A disabled or transitioning FSM can have no active authored state.
+    // Never narrow IndexOf's -1 to 255. Slot 255 itself is a valid wire index.
+    internal static bool TryCaptureState(FsmState[] states, FsmState state, EntityHostFsmData data) {
+        if (state == null) return false;
+        var index = Array.IndexOf(states, state);
+        if (index < 0 || index > byte.MaxValue) return false;
         data.Types.Add(EntityHostFsmData.Type.State);
-        data.CurrentState = (byte)Array.IndexOf(fsm.FsmStates, state);
+        data.CurrentState = (byte)index;
+        return true;
+    }
+
+    private void Publish(PlayMakerFSM fsm, EntityHostFsmData data, NativeWaitSample[] samples) {
+        if (!TryCaptureState(fsm.FsmStates, fsm.Fsm.ActiveState, data)) return;
+        _samples = samples;
         data.Types.Add(EntityHostFsmData.Type.Waits);
         data.WaitRevision = ++_revision;
         data.Waits = _samples;

@@ -112,11 +112,11 @@ internal class MapManager : IMapManager {
             _refreshMap = Time.unscaledTime + .25f;
             UpdateMapIconsActive();
         }
-        var hasMapLocation = TryGetMapLocation(out var newPosition);
-
-        var hasMapIcon = hasMapLocation && (_serverSettings.AlwaysShowMapIcons ||
+        var broadcast = _serverSettings.AlwaysShowMapIcons ||
             _serverSettings.OnlyBroadcastMapIconWithWaywardCompass &&
-            PlayerData.instance.GetBool(nameof(PlayerData.equippedCharm_2)));
+            PlayerData.instance.GetBool(nameof(PlayerData.equippedCharm_2));
+        var newPosition = Vector3.zero;
+        var hasMapIcon = broadcast && TryGetMapLocation(out newPosition);
 
         if (hasMapIcon != _lastSentMapIcon) {
             _lastSentMapIcon = hasMapIcon;
@@ -217,6 +217,10 @@ internal class MapManager : IMapManager {
         Vector3 position;
 
         if (gameMap.inRoom) {
+            if (gameMap.doorSceneWidth <= 0 || gameMap.doorSceneHeight <= 0) {
+                if (!gameManager.IsInSceneTransition) _netClient.UpdateManager.InvalidCompass("map-door");
+                return false;
+            }
             position = new Vector3(
                 currentScenePos.x - size.x / 2.0f + (gameMap.doorX + gameMap.doorOriginOffsetX) /
                 gameMap.doorSceneWidth *
@@ -233,6 +237,10 @@ internal class MapManager : IMapManager {
             var originOffsetY = ReflectionHelper.GetField<GameMap, float>(gameMap, "originOffsetY");
             var sceneWidth = ReflectionHelper.GetField<GameMap, float>(gameMap, "sceneWidth");
             var sceneHeight = ReflectionHelper.GetField<GameMap, float>(gameMap, "sceneHeight");
+            if (sceneWidth <= 0 || sceneHeight <= 0) {
+                if (!gameManager.IsInSceneTransition) _netClient.UpdateManager.InvalidCompass("map-room");
+                return false;
+            }
 
             position = new Vector3(
                 currentScenePos.x - size.x / 2.0f + (playerPosition.x + originOffsetX) / sceneWidth *
@@ -243,6 +251,12 @@ internal class MapManager : IMapManager {
             );
         }
 
+        // Hide the previous marker as well as skipping this sample. Otherwise
+        // invalid offsets can leave a valid icon stranded in the last room.
+        if (!float.IsFinite(position.x) || !float.IsFinite(position.y)) {
+            if (!gameManager.IsInSceneTransition) _netClient.UpdateManager.InvalidCompass("map-invalid");
+            return false;
+        }
         mapLocation = position;
         return true;
     }
@@ -589,7 +603,7 @@ internal class MapManager : IMapManager {
     /// Get a valid instance of the GameMap class.
     /// </summary>
     /// <returns>An instance of GameMap.</returns>
-    private GameMap GetGameMap() {
+    internal static GameMap GetGameMap() {
         var gameManager = global::GameManager.instance;
         if (gameManager == null) {
             return null;

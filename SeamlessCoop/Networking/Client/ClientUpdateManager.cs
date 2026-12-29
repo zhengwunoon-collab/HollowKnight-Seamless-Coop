@@ -1,11 +1,13 @@
 using Hkmp.Animation;
 using Hkmp.Game;
 using Hkmp.Game.Client.Entity;
+using Hkmp.Game.Client.Save;
 using Hkmp.Game.Settings;
 using Hkmp.Math;
 using Hkmp.Networking.Packet;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Networking.Packet.Update;
+using Hkmp.Util;
 
 namespace Hkmp.Networking.Client;
 
@@ -30,11 +32,46 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     private readonly System.Collections.Generic.Dictionary<ushort, ReliableEntityUpdate> _terminals = new();
     private readonly System.Collections.Generic.List<RestCommit> _rests = new();
     private uint _visit;
+    private uint? _invalidCompassVisit, _invalidSampleVisit;
+    internal uint PendingVisit => _visit;
     private uint _restSequence;
     private ArenaParticipation _participation;
 
+    // One most recent remote sample, never a movement history. Capture the
+    // age of applied gameplay separately from the transport heartbeat.
+    private int _connectedAt;
+    private int? _roomUpdate, _motion;
+    private int _lastPeer = -1, _x, _y;
+
+    internal void ClearSample() {
+        _roomUpdate = _motion = null;
+        _lastPeer = -1;
+        _x = _y = 0;
+    }
+
+    internal void RoomApplied() => _roomUpdate = System.Environment.TickCount;
+
+    internal void MotionApplied(PlayerUpdate update) {
+        _motion = System.Environment.TickCount;
+        _lastPeer = update.Id;
+        _x = (int)update.Position.X;
+        _y = (int)update.Position.Y;
+    }
+
+    internal System.Func<string> Snapshot { get; set; }
+
+    internal void TracePlay(string step) {
+        var now = System.Environment.TickCount;
+        int Age(int? then) => then.HasValue ? System.Math.Max(0, unchecked(now - then.Value)) : -1;
+        TraceSession(step, _lastPeer, Room, Population?.Count ?? 0, System.FormattableString.Invariant(
+            $" ageMs={Age(_connectedAt)} roomMs={Age(_roomUpdate)} posMs={Age(_motion)} x={_x} y={_y}") + Snapshot?.Invoke());
+    }
+
     public void BeginConnection() {
+        _connectedAt = System.Environment.TickCount;
+        ClearSample();
         _visit = _restSequence = 0;
+        _invalidCompassVisit = _invalidSampleVisit = null;
         _participation = null;
         _rests.Clear();
         _terminals.Clear();
@@ -77,6 +114,14 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     }
 
     public void AddRoomCommand(IPacketData data) {
+        // Reject the invalid command before it enters reliable history. Never
+        // synthesize a hit direction, projectile origin or encounter clock.
+        if (data is OwnedArea { HasFinitePose: false } ||
+            data is OwnedContact hit && !float.IsFinite(hit.Direction) ||
+            data is EncounterProgress progress && !float.IsFinite(progress.WaitRemaining)) {
+            InvalidSample("pose-combat");
+            return;
+        }
         lock (Lock) {
             if (!CurrentUpdatePacket.TryGetSendingPacketData(ServerUpdatePacketId.RoomCommand, out var collection)) {
                 collection = new PacketDataCollection<RoomCommand>();
@@ -129,10 +174,15 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
             SetSaveUpdate(KeyPayments.UpdateIndex, [1]);
             SetSaveUpdate(GeoGift.Index, [1]);
             SetSaveUpdate(WarriorEssence.OfferIndex, [1]);
+            SetSaveUpdate(WarriorEssence.OfferIndex, [2]); // Personal dream-ghost receipts alongside the balance.
+            SetSaveUpdate(WarriorEssence.OfferIndex, [3]); // Personal visits to previously settled graves.
             SetSaveUpdate(Finale.Offer, [1]);
             SetSaveUpdate(SaveUpdate.PersonalJournal, [1]);
             SetSaveUpdate(SaveUpdate.MixedQuests, [1]);
             SetSaveUpdate(MatchLevel.Index, [1]);
+            SetSaveUpdate(MatchLevel.Index, [2]); // Optional navigation and access, alongside legacy M20.
+            SetSaveUpdate(MatchLevel.Index, [3]); // Recipient-selected member and categories.
+            SetSaveUpdate(MatchLevel.Index, [4]); // Optional fragments and separate Kingsoul confirmation.
             SetSaveUpdate(RoomFrame.Index, [1]);
             if (Segments != null) SetSaveUpdate(Transport.UdpSegments.Offer, [1]);
             SetSaveUpdate(GodhomeDoor.Index, [1]);
@@ -166,6 +216,10 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// <param name="position">Vector2 representing the new position.</param>
     /// <param name="ridingLift">Whether the player is standing on a Ruins lift.</param>
     public void UpdatePlayerPosition(Vector2 position, bool ridingLift = false) {
+        if (!position.IsFinite) {
+            InvalidSample("pose-player");
+            return;
+        }
         lock (Lock) {
             var playerUpdate = FindOrCreatePlayerUpdate();
             playerUpdate.UpdateTypes.Add(PlayerUpdateType.Position);
@@ -186,11 +240,30 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
         }
     }
 
+    // Remember the first bad transient sample per visit, not every frame.
+    internal void InvalidSample(string step) {
+        if (_invalidSampleVisit == _visit) return;
+        _invalidSampleVisit = _visit;
+        TraceSession(step, room: Room.Visit == _visit ? Room : new RoomStamp(_visit, 0, 0));
+    }
+
+    internal void InvalidCompass(string step) {
+        if (_invalidCompassVisit == _visit) return;
+        _invalidCompassVisit = _visit;
+        TraceSession(step, room: Room.Visit == _visit ? Room : new RoomStamp(_visit, 0, 0));
+    }
+
     /// <summary>
     /// Update the player map position in the current packet.
     /// </summary>
     /// <param name="mapPosition">Vector2 representing the new map position.</param>
     public void UpdatePlayerMapPosition(Vector2 mapPosition) {
+        // A non-finite compass projection would invalidate the entire update
+        // at Packet.ReadFloat, including room admission and personal saves.
+        if (!mapPosition.IsFinite) {
+            InvalidCompass("map-invalid");
+            return;
+        }
         lock (Lock) {
             var playerUpdate = FindOrCreatePlayerUpdate();
             playerUpdate.UpdateTypes.Add(PlayerUpdateType.MapPosition);
@@ -223,6 +296,10 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// <param name="frame">The frame of the animation.</param>
     /// <param name="effectInfo">Boolean array of effect info.</param>
     public void UpdatePlayerAnimation(AnimationClip clip, int frame = 0, bool[] effectInfo = null) {
+        if (effectInfo is { Length: > byte.MaxValue }) {
+            InvalidSample("pose-effect");
+            return;
+        }
         lock (Lock) {
             var playerUpdate = FindOrCreatePlayerUpdate();
             playerUpdate.UpdateTypes.Add(PlayerUpdateType.Animation);
@@ -316,6 +393,10 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// <param name="entityId">The ID of the entity.</param>
     /// <param name="position">The new position of the entity.</param>
     public void UpdateEntityPosition(ushort entityId, Vector2 position) {
+        if (!position.IsFinite) {
+            InvalidSample("pose-entity");
+            return;
+        }
         lock (Lock) {
             var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId);
 
@@ -329,12 +410,17 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
     /// <param name="scale">The scale data of the entity.</param>
-    public void UpdateEntityScale(ushort entityId, EntityUpdate.ScaleData scale) {
+    public bool UpdateEntityScale(ushort entityId, EntityUpdate.ScaleData scale) {
+        if (!scale.CanSend) {
+            InvalidSample("pose-scale");
+            return false;
+        }
         lock (Lock) {
             var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Scale);
-            entityUpdate.Scale = scale;
+            entityUpdate.Scale.Merge(scale);
+            return true;
         }
     }
 
@@ -411,7 +497,11 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// <param name="fsmIndex">The index of the FSM of the entity.</param>
     /// <param name="data">The host FSM data to add.</param>
     /// <param name="completedCue">Optional native event delivered by this FSM in the same update.</param>
-    public void AddEntityHostFsmData(ushort entityId, byte fsmIndex, EntityHostFsmData data, EntityNetworkData completedCue = null) {
+    public bool AddEntityHostFsmData(ushort entityId, byte fsmIndex, EntityHostFsmData data, EntityNetworkData completedCue = null) {
+        if (!data.CanSend()) {
+            InvalidSample("pose-fsm");
+            return false;
+        }
         lock (Lock) {
             var entityUpdate = FindOrCreateEntityUpdate<ReliableEntityUpdate>(entityId);
 
@@ -426,6 +516,7 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
             } else {
                 entityUpdate.HostFsmData.Add(fsmIndex, data);
             }
+            return true;
         }
     }
 
@@ -515,6 +606,23 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
             CurrentUpdatePacket.SetSendingPacketData(ServerUpdatePacketId.ChatMessage, new ChatMessage {
                 Message = message
             });
+        }
+    }
+
+    // The sender can rotate CurrentUpdatePacket between two SetSaveUpdate
+    // calls. Keep one native checkpoint together, using the same v25 fields.
+    internal void SetRespawn(string scene, string marker, int type, byte zone) {
+        if (!EncodeUtil.TryGetStringIndex(scene, out var room) || !EncodeUtil.TryGetStringIndex(marker, out var point)) {
+            Logging.Logger.Warn("Unsupported respawn location, retaining the last checkpoint");
+            return;
+        }
+
+        var fields = SaveDataMapping.Instance.PlayerDataIndices;
+        lock (Lock) {
+            SetSaveUpdate(fields["respawnScene"], System.BitConverter.GetBytes(room));
+            SetSaveUpdate(fields["mapZone"], [zone]);
+            SetSaveUpdate(fields["respawnMarkerName"], System.BitConverter.GetBytes(point));
+            SetSaveUpdate(fields["respawnType"], System.BitConverter.GetBytes(type));
         }
     }
 

@@ -47,6 +47,8 @@ internal class NetServer : INetServer {
         var transport = (SteamEncryptedTransportClient) peer;
         var client = new NetServerClient(null, _packetManager, null) { Steam = transport };
         client.UpdateManager.ReliableSend = transport.SendReliable;
+        client.UpdateManager.SteamWriter = transport.Writer;
+        if (transport.Writer != null) transport.Writer.Slot = client.Id;
         client.UpdateManager.Timing = transport.Timing;
         StartPeer(client);
         transport.DataReceivedEvent += (data, length) => {
@@ -197,11 +199,12 @@ internal class NetServer : INetServer {
             while (!token.IsCancellationRequested && _receivedQueue.TryDequeue(out var receivedData)) {
                 // A decrypted datagram may still be queued when its connection retires.
                 if (receivedData.Steam is { } steam) {
-                    Interlocked.Decrement(ref steam.Steam.Queued);
-                    steam.UpdateManager.Timing?.Dispatch(receivedData.Arrival);
+                    var queued = Interlocked.Decrement(ref steam.Steam.Queued) + 1;
+                    steam.UpdateManager.Timing?.Dispatch(receivedData.Arrival, queued);
                     if (steam.Steam.Active && _clientsById.TryGetValue(steam.Id, out var active) && active == steam) {
                         var frames = PacketManager.HandleReceivedData(receivedData.Buffer, receivedData.NumReceived,
                             ref steam.SteamLeftover);
+                        if (frames.Count == 0) steam.UpdateManager.Timing?.NoFrame(steam.SteamLeftover != null);
                         HandleClientPackets(steam, frames);
                     }
                     continue;
@@ -273,9 +276,16 @@ internal class NetServer : INetServer {
     private void HandleClientTimeout(NetServerClient client, bool departed = false) {
         var id = client.Id;
 
+        // A timer can be queued just before a fresh receive or a login
+        // completing. Recheck like NetClient.OnUpdateTimedOut. An explicit
+        // Steam departure is final, but only for this exact connection.
+        if (!_clientsById.TryGetValue(id, out var current) || current != client ||
+            !departed && client.IsRegistered && !client.UpdateManager.IsTimedOut) return;
+
         // Only execute the client timeout callback if the client is registered and thus has an ID
         if (client.IsRegistered) {
-            client.UpdateManager.TraceSession(departed ? "steam-departure" : "peer-timeout", id);
+            var path = client.Steam == null ? "" : client.Steam.Writer == null ? " path=loopback" : " path=peer";
+            client.UpdateManager.TraceSession(departed ? "steam-departure" : "peer-timeout", id, context: path);
             ClientTimeoutEvent?.Invoke(id);
         }
 
@@ -298,6 +308,7 @@ internal class NetServer : INetServer {
             // Create a server update packet from the raw packet instance
             var serverUpdatePacket = new ServerUpdatePacket();
             if (!serverUpdatePacket.ReadPacket(packet)) {
+                client.UpdateManager.Timing?.BadPacket();
                 // If ReadPacket returns false, we received a malformed packet
                 if (client.IsRegistered) {
                     // Since the client is registered already, we simply ignore the packet
@@ -332,6 +343,10 @@ internal class NetServer : INetServer {
                             item is SaveUpdate entry && entry.SaveDataIndex == GeoGift.Index && entry.Value is [1]);
                         client.ConnectionManager.EssenceOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == WarriorEssence.OfferIndex && entry.Value is [1]);
+                        client.ConnectionManager.GhostClaimsOffered |= values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == WarriorEssence.OfferIndex && entry.Value is [2]);
+                        client.ConnectionManager.GravesOffered |= values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == WarriorEssence.OfferIndex && entry.Value is [3]);
                         client.ConnectionManager.FinaleOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == Finale.Offer && entry.Value is [1]);
                         client.ConnectionManager.JournalOffered |= values.DataInstances.Exists(item =>
@@ -346,6 +361,12 @@ internal class NetServer : INetServer {
                             item is SaveUpdate entry && entry.SaveDataIndex == RoomFrame.Index && entry.Value is [1]);
                         client.ConnectionManager.MatchOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [1]);
+                        client.ConnectionManager.MatchExtrasOffered |= values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [2]);
+                        client.ConnectionManager.PeerMatchOffered |= values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [3]);
+                        client.ConnectionManager.RoyalMatchOffered |= values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [4]);
                         client.ConnectionManager.KeyPaymentsOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == KeyPayments.UpdateIndex && entry.Value is [1]);
                     }

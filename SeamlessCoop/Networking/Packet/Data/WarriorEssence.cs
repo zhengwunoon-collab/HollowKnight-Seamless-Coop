@@ -44,26 +44,46 @@ internal sealed record WarriorEssence(byte Bit, int Amount, params string[] Scen
 
     // Warrior issues and claims retain bytes 0 and 1. Byte 2 reserves
     // missed final wakes. Their existing native booleans are the claims.
+    // Byte 3 records which spirits were already gone at first admission.
+    // It never issues currency. Existing or pending normal awards take priority.
+    internal static byte UnpaidGraves(int receipt) =>
+        (byte)((receipt >> 24) & ~(receipt | (receipt >> 8)));
+
     internal static int Receipt(Dictionary<ushort, byte[]> record) =>
         record.TryGetValue(ReceiptIndex, out var bytes) ? BitConverter.ToInt32(bytes, 0) : 0;
 }
 
-// Only the two rematches whose native Award Orbs listener can disappear.
-// The other three return to a persistent personal ghost.
-internal sealed record DreamWake(byte Bit, string Claim, string Battle, string Room, string Entrance) {
+// Only Defender and Prince can lose the wake listener and need reservations.
+internal sealed record DreamWake(byte Bit, string Claim, string Battle, string Room, string Entrance,
+    string Defeated = null, int Orbs = 300) {
     internal static readonly DreamWake Defender = new(1, "whiteDefenderOrbsCollected",
         BossRoster.White, "Waterways_15", "Dung Defender_Sleep");
     internal static readonly DreamWake Prince = new(2, "greyPrinceOrbsCollected",
         BossRoster.Prince, "Room_Bretta_Basement", "Dream Enter");
     internal static readonly DreamWake[] Both = { Defender, Prince };
-    internal const int Amount = 300;
     internal int Reservation => Bit << 16;
 
-    internal static bool Personal(string field) => field == Defender.Claim || field == Prince.Claim;
+    // The other three bosses leave a persistent ghost. Its personal Get
+    // never issues offline credit. Reuse the spare bits of the same byte.
+    internal static readonly DreamWake[] Ghosts = {
+        new(4, "falseKnightOrbsCollected", BossRoster.Champion, "Crossroads_10", "Ghost False Knight NPC",
+            "falseKnightDreamDefeated"),
+        new(8, "mageLordOrbsCollected", BossRoster.Tyrant, BossRoster.SoulRoom, "Ghost Mage Lord NPC",
+            "mageLordDreamDefeated"),
+        new(16, "infectedKnightOrbsCollected", BossRoster.Kin, BossRoster.VesselRoom, "Ghost Infected Knight NPC",
+            "infectedKnightDreamDefeated", 400)
+    };
+    internal static readonly DreamWake[] All = [.. Both, .. Ghosts];
 
-    internal static byte Claims(Dictionary<ushort, byte[]> record) {
+    internal static bool Personal(string field, bool ghosts) {
+        foreach (var wake in ghosts ? All : Both)
+            if (field == wake.Claim) return true;
+        return false;
+    }
+
+    internal static byte Claims(Dictionary<ushort, byte[]> record, bool ghosts = false) {
         byte mask = 0;
-        foreach (var wake in Both) {
+        foreach (var wake in ghosts ? All : Both) {
             if (record.TryGetValue(SaveDataMapping.Instance.PlayerDataIndices[wake.Claim], out var data) &&
                 data is [1]) mask |= wake.Bit;
         }
@@ -73,7 +93,7 @@ internal sealed record DreamWake(byte Bit, string Claim, string Battle, string R
 
 // Keep the personal balance and cumulative claims together, including after Dreamgate spending.
 internal readonly record struct EssenceUpdate(ulong Login, uint Sequence, int Balance, byte Claimed) {
-    // Append the two native wake receipts only when present. Never ship a
+    // Append the negotiated wake and ghost receipts only when present. Never ship a
     // claim separately from the balance to which it belongs.
     internal byte Wakes { get; init; }
 

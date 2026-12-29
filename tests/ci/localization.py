@@ -132,7 +132,8 @@ dynamic = {'cloak.' + name for name in
            'original red orange yellow lime green teal cyan blue purple magenta pink brown white gray black'.split()}
 # These are embedded as a resource in the optional local helper.
 dynamic.update(['updateInstalled', 'updateRepair', 'reportPreview'])
-dynamic.update('matchGain' + str(n) for n in range(7))
+dynamic.update('matchStage' + str(n) for n in range(4))
+dynamic.update('matchGain' + str(n) for n in range(12))
 for key in dynamic - ui.keys():
     errors.append(f'missing dynamic key {key}')
 for table, base, implicit in [(ui, GAME, dynamic), (system, GAME, legacy), (setup, PLAYER, set()),

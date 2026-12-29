@@ -33,8 +33,19 @@ internal sealed class PartyActions {
         Message = string.Empty;
     }
 
+    private string _menuState;
+
+    private void TraceMenu(string state) {
+        if (_menuState == state) return;
+        _menuState = state;
+        _net.UpdateManager.TraceSession(state);
+    }
+
     internal void Detach() {
-        if (Login != 0) SessionMenu.UpdateInstalled(null);
+        if (Login != 0) {
+            SessionMenu.UpdateInstalled(null);
+            TraceMenu("party-out");
+        }
         Entity.KnightCombat.Instance.Detach();
         _balance = default;
         Match = null;
@@ -80,7 +91,9 @@ internal sealed class PartyActions {
         if (Login == 0) return 0;
         var hero = HeroController.instance;
         var available = ready && hero && !hero.cState.dead;
-        SessionMenu.UpdateInstalled(available ? this : null);
+        var installed = SessionMenu.UpdateInstalled(available ? this : null);
+        TraceMenu(installed ? "party-ready" : !ready ? "party-wait" : !hero ? "party-loading" :
+            hero.cState.dead ? "party-dead" : "party-ui");
         if (!available || _balance.Net == Applied) return 0;
         var delta = _balance.Net - Applied;
         if (delta > 0) {

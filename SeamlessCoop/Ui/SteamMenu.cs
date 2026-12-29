@@ -35,16 +35,14 @@ internal partial class UiManager {
     }
 
     private void SteamLost() {
+        if (_netClient.IsConnected) _netClient.UpdateManager.TracePlay("steam-exit");
         _connectInterface.Notice("steamEnded");
         if (_netClient.IsConnected) {
-            ReturnToMainMenuFromGame();
             RequestClientDisconnectEvent?.Invoke();
-            RequestServerStopHostEvent?.Invoke();
+            ReturnToMainMenuFromGame();
         } else if (Steam?.Client != null) {
             if (_netClient.ConnectionStatus == ClientConnectionStatus.Connecting) {
-                _netClient.Disconnect();
-                _connectInterface.OnClientDisconnect();
-                RequestServerStopHostEvent?.Invoke();
+                RequestClientDisconnectEvent?.Invoke();
             } else {
                 ReturnFromSteam("steamUnavailable");
                 return;

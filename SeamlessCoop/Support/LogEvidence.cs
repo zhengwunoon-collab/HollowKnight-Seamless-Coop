@@ -27,8 +27,11 @@ internal sealed class LogEvidence {
     private static readonly Regex Steam = new(
         @"\A(?:\[[0-9]{2}:[0-9]{2}:[0-9]{2}\]:)?\[(?:INFO|I)\]: *\[Hkmp\.Networking\.Transport\.SteamSession\] \[SteamCheck\] " +
         @"((?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]) (offer|decline|confirm|private|friends|cancelled|rejected|host|guest|invite|lost|overflow|link-failed|closed|" +
+        @"offline|lobby-changed|owner-changed|owner-left|local-left|" +
+        @"send-full slot=(?:-1|[0-9]{1,5})|send-(?:resumed|failed|overflow|expired) slot=(?:-1|[0-9]{1,5}) peak=[0-9]{1,3} waitMs=[0-9]{1,10}|" +
         @"sendError=-?[0-9]{1,6}|health=-?[0-9]{1,5} ack=-?[0-9]{1,6} gap=-?[0-9]{1,8}|" +
-        @"app n=# avg=# max=# jitter=# events=# eventAck=# dispatch=# native=# batch=# rx=# full=# frames=# frame=# slow=#|".Replace("#", @"-?[0-9]{1,7}") +
+        @"app n=# avg=# max=# jitter=# events=# eventAck=# dispatch=# native=# batch=# rx=# full=# frames=# frame=# slow=#".Replace("#", @"-?[0-9]{1,7}") +
+        @"(?: slot=(?:-[12]|[0-9]{1,5}) routed=# stale=# taken=# queued=# partial=# badFrame=# badPacket=# ok=# older=#)?|".Replace("#", @"[0-9]{1,7}") +
         @"link sdr=# local=(?:-1|[0-9]{1,4}|10000) remote=(?:-1|[0-9]{1,4}|10000) txP=# rxP=# txB=# rxB=# pending=# unacked=# queueUs=#|".Replace("#", @"-?[0-9]{1,8}") +
         @"loopback|admitted|disconnect|kicked|route-unavailable|route=(?<route>direct|local|relay|unknown) state=-?[0-9]{1,2} ping=(?<ping>-?[0-9]{1,6}) rx=[0-9]{1,9})\z");
 
@@ -46,11 +49,26 @@ internal sealed class LogEvidence {
         @"\A\[(?:INFO|I)\]: *\[API\] - Modding API: (1\.[0-9]\.[0-9]{4,5}(?:\.[0-9])?-[0-9]{1,4})\z");
     private static readonly Regex Session = new(
         @"\A\[SessionCheck\] ((?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9][0-9]{3} " +
-        @"(?:open-host|open-guest|rejoined|admit|cloak-host|cloak-guest|cloak-control|cloak-interrupted|cloak-owner|cloak-peer|" +
+        @"(?:open-host|open-guest|rejoined|admit|member-new|member-known|member-busy|member-ready|cloak-host|cloak-guest|cloak-control|cloak-interrupted|cloak-owner|cloak-peer|" +
+        @"dish-loaded|dish-request|dish-ready|report|dish-owner|dish-peer|dish-baseline|dish-avatar|dish-leave|dish-exit|cloak-queued|cloak-elsewhere|cloak-resume|" +
+        @"run-owner|run-peer|link-weak|link-stalled|link-back|timeout-exit|steam-exit|map-door|map-room|map-invalid|pose-player|pose-effect|pose-entity|pose-scale|pose-combat|pose-fsm|" +
+        @"party-ready|party-wait|party-loading|party-dead|party-ui|party-out|" +
+        @"profile-busy|login-cancelled|retry-planned|retry-unavailable|retry-start|retry-cancelled|retry-timeout|retry-io|retry-rejected|" +
         @"timeout-pending|timeout-cleared|timed-out|steam-departure|peer-timeout|peer-left|lost-notice|left-notice|server-close|leave-sent|app-quit) " +
-        @"(?:udp|steam) slot=(?:-1|[0-9]{1,5}) rxMs=[0-9]{1,10} txMs=(?:-1|[0-9]{1,10}))\z");
+        @"(?:udp|steam) slot=(?:-1|[0-9]{1,5}) rxMs=[0-9]{1,10} txMs=(?:-1|[0-9]{1,10})" +
+        @"(?: path=(?:loopback|peer)| visit=[0-9]{1,10} generation=[0-9]{1,10} lease=[0-9]{1,10} peers=[0-9]{1,5}" +
+        @"(?: run=[0-9]{1,10} tier=[0-5] stage=[0-9]{1,2}|" +
+        @" ageMs=[0-9]{1,10} roomMs=(?:-1|[0-9]{1,10}) posMs=(?:-1|[0-9]{1,10}) x=-?[0-9]{1,5} y=-?[0-9]{1,5}" +
+        @"(?: conn=[0-9]{1,10} inboundMs=(?:-1|[0-9]{1,10}) dispatchMs=(?:-1|[0-9]{1,10}) queued=[0-9]{1,9} tracked=[0-9]{1,5} partial=[0-8]" +
+        @" host=[01] self=(?:-1|[0-9]{1,5}) owner=(?:-1|[01]) pending=[0-9]{1,9}" +
+        @" roster=[0-9]{1,5} local=[0-9]{1,5} active=[0-9]{1,5} mesh=[0-9]{1,5} watch=[0-9]{1,5})?)?)?)\z");
+    private static readonly Regex Checkpoint = new(
+        @"\A\[CampaignCheck\] ((?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9][0-9]{3} " +
+        @"(?:savedCloaks=[0-9]{1,5}|save=(?:failed|rejected|retry|recovered|host|guest|detached|entered|" +
+        @"card-(?:backup|owner)-(?:timed|zero)|resume-(?:dish|shore|other)-(?:ground|other)-(?:owned|missing)-(?:timed|zero))|" +
+        @"session=(?:manual-udp|manual-steam|retry-udp|login-timeout|login-io|login-addons|login-denied|guest-loaded|return|quit|title) conn=[0-9]{1,10}))\z");
     private static readonly Regex Event = new(
-        @"\A\[Support\] (steam-unavailable|steam-failed|rejected|incompatible|update-(?:invalid|network|platform|expired|failed)|connected|disconnected|timed-out|recovered|unstable)\z");
+        @"\A\[Support\] (steam-unavailable|steam-failed|host-login-failed|rejected|incompatible|update-(?:invalid|network|platform|expired|failed)|connected|disconnected|timed-out|recovered|unstable)\z");
 
     private void Note(string key) {
         _counts.TryGetValue(key, out var n);
@@ -88,13 +106,20 @@ internal sealed class LogEvidence {
                     Ping = single ? int.Parse(m.Groups["ping"].Value, CultureInfo.InvariantCulture) : -1;
                 }
                 var row = m.Groups[1].Value + " " + metrics;
-                if (metrics.Contains("=")) Keep(_samples, row, 72);
+                if (metrics.Contains("=") && !metrics.StartsWith("send", StringComparison.Ordinal)) Keep(_samples, row, 72);
                 else Keep(_events, row, 50);
                 return;
             }
             if (value.StartsWith("[SessionCheck] ", StringComparison.Ordinal)) {
                 var session = Session.Match(value);
                 if (session.Success) Keep(_events, "UTC " + session.Groups[1].Value, 50);
+                return;
+            }
+            if (value.StartsWith("Failed to save cooperative campaign ", StringComparison.Ordinal))
+                Note("campaign-write-failed");
+            if (value.StartsWith("[CampaignCheck] ", StringComparison.Ordinal)) {
+                var saved = Checkpoint.Match(value);
+                if (saved.Success) Keep(_events, "UTC " + saved.Groups[1].Value, 50);
                 return;
             }
             if (value.StartsWith("Exception occured while executing ", StringComparison.Ordinal) &&

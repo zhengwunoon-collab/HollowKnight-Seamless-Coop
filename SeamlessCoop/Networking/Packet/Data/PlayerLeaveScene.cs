@@ -4,6 +4,7 @@
 /// Packet data for the client-bound player leave scene data.
 /// </summary>
 internal class ClientPlayerLeaveScene : GenericClientData {
+    internal long SourceFrame;
     /// <summary>
     /// The name of the scene that the player left.
     /// </summary>

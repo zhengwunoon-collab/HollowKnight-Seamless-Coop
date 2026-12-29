@@ -61,7 +61,11 @@ internal sealed class SteamEncryptedTransportServer : IEncryptedTransportServer 
                 _opened.Add((peer, connection))) Add(peer, connection);
             return;
         }
-        if (!_clients.TryGetValue(peer, out var client) || connection != client.Connection) return;
+        if (!_clients.TryGetValue(peer, out var client) || connection != client.Connection || !client.Active) {
+            (_platform as ISteamTiming)?.Timing?.StaleStream();
+            return;
+        }
+        client.Timing?.Routed(client.Writer.Slot);
         var packet = data.AsSpan(SteamFrame.Header, length - SteamFrame.Header).ToArray();
         client.RaiseDataReceived(packet, packet.Length);
     }
@@ -69,20 +73,25 @@ internal sealed class SteamEncryptedTransportServer : IEncryptedTransportServer 
     internal void Fail(ulong peer) {
         if (!_clients.TryGetValue(peer, out var client) || !client.Active) return;
         client.Active = false;
+        // The final StopUpdates tick must not retry a retired stream.
+        if (client.Writer != null) client.Writer.Failed = true;
         PeerLeft?.Invoke(client);
     }
 
     internal void ReapDepartures() {
         foreach (var peer in _clients.Values) {
-            if (peer.Overflow || peer.SteamId != _platform.LocalId && !_platform.InLobby(peer.SteamId))
+            if (peer.Overflow || peer.Writer?.Failed == true ||
+                peer.SteamId != _platform.LocalId && !_platform.InLobby(peer.SteamId))
                 Fail(peer.SteamId);
         }
     }
 
-    public void ReceiveLoopbackPacket(byte[] data, int length) {
+    public void ReceiveLoopbackPacket(byte[] data, int length, bool opening) {
         if (!_isRunning) return;
         var steamId = _platform.LocalId;
-        if (!_clients.TryGetValue(steamId, out var client)) client = Add(steamId, Guid.Empty);
+        // Like a remote stream, only an explicit connect may open a peer.
+        // Late heartbeats after retirement must not start a new login timer.
+        if (!_clients.TryGetValue(steamId, out var client) && opening) client = Add(steamId, Guid.Empty);
         client?.RaiseDataReceived(data, length);
     }
 }

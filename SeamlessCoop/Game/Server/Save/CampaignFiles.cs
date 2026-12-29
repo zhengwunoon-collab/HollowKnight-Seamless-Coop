@@ -27,6 +27,9 @@ internal sealed class CampaignSave {
     public bool SplitGodhome { get; set; }
     public SaveGameData Native { get; set; }
     public ModSaveFile Members { get; set; }
+    // Only until the owner's loopback receipt reaches the native Knight.
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public ModSaveFile.SaveData PendingOwnerMatch { get; set; }
     public ModSaveFile.SaveData World { get; set; }
 
     internal ServerSaveData ReadProgress() {
@@ -71,6 +74,7 @@ internal static class CampaignFiles {
     private static bool _recovered;
     private static CampaignHistory.Commit _committed;
     private static int _slot;
+    private static int _savedCloaks;
     private static bool _guest;
     private static readonly MethodInfo ResetTimer = typeof(global::GameManager)
         .GetMethod("ResetGameTimer", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -86,6 +90,11 @@ internal static class CampaignFiles {
     internal static void PrepareContinue() {
         if (!Hosting && !_guest) return;
         var pd = PlayerData.instance;
+        // Separate a saved return to the dish from walking in after login.
+        // Only fixed categories go to the offline support report.
+        var source = pd.respawnScene == "Abyss_10" ? "dish" : pd.respawnScene == "Abyss_09" ? "shore" : "other";
+        var point = pd.respawnMarkerName == "Death Respawn Marker" && pd.respawnType == 0 ? "ground" : "other";
+        TraceSave($"resume-{source}-{point}-{(pd.hasShadowDash ? "owned" : "missing")}-{(pd.playTime > 0 ? "timed" : "zero")}");
         _resumeSoul = (pd.MPCharge, pd.MPReserve);
         global::GameManager.instance.OnFinishedEnteringScene += FinishContinue;
     }
@@ -95,6 +104,7 @@ internal static class CampaignFiles {
     private static void FinishContinue() {
         if (_resumeSoul is not {} saved) return;
         CancelContinue();
+        TraceSave("entered");
         PlayerData.instance.SetInt("MPCharge", saved.charge);
         PlayerData.instance.SetInt("MPReserve", saved.reserve);
     }
@@ -105,7 +115,35 @@ internal static class CampaignFiles {
         global::GameManager.instance.OnFinishedEnteringScene -= FinishContinue;
     }
 
+    private static ModSaveFile.SaveData _ownerMatch;
+    internal static void OwnerApplied() => _ownerMatch = null;
+
+    // A guest may be at a bench while the host is mid-fight, dead or in transit.
+    // Checkpoint the recipient against the last intact native image. Never run a
+    // new host bench save or overwrite a live level from a network callback.
+    internal static bool CommitMatch(string member, Dictionary<ushort, byte[]> personal, MatchProgress plan) =>
+        CommitPersonal(member, personal, plan.Changes);
+
+    internal static bool CommitPersonal(string member, Dictionary<ushort, byte[]> personal,
+        Dictionary<ushort, byte[]> changes) {
+        if (!Hosting || _committed == null) return false;
+        try {
+            var next = _committed.WithPersonal(_slot, _id, member, personal, changes, JsonSerializer.Create(Settings), out var pending);
+            if (next == null) return false;
+            SafeFile.Publish(FileFor(_slot), next.Text, !_recovered);
+            _recovered = false;
+            _committed = next;
+            if (pending != null) _ownerMatch = pending;
+            return true;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) {
+            Logger.Error($"Campaign {_slot}: {e.GetType().Name} saving approved progress");
+            return false;
+        }
+    }
+
     internal static bool Hosting => _slot != 0;
+    internal static bool Active => Hosting || _guest;
+    internal static bool RetryMemberSave { get; set; }
     internal static event Func<SaveGameData, CampaignSave> Snapshot;
 
 #if HK_UNITY6
@@ -182,10 +220,11 @@ internal static class CampaignFiles {
     }
 
     private static void RequireInactive() {
-        if (Hosting || _guest) throw new InvalidOperationException("Campaign already active");
+        if (Active) throw new InvalidOperationException("Campaign already active");
     }
 
     private static CampaignSave Decode(JObject document) {
+        if (!CampaignHistory.HasHostImage(document)) return null;
         try {
             return document?.ToObject<CampaignSave>(JsonSerializer.Create(Settings));
         } catch (Exception e) when (e is JsonException or FormatException or OverflowException or InvalidCastException) {
@@ -290,6 +329,7 @@ internal static class CampaignFiles {
                 var doc = CampaignHistory.Document(CampaignHistory.Contents(candidate), slot);
                 if (doc == null) continue;
                 if (!CampaignHistory.OwnedBy(doc, owner)) return ("slotOther", null);
+                if (!CampaignHistory.HasHostImage(doc)) continue;
                 return (candidate == path ? "slotOwner" : "slotBackup", (JObject) doc["Native"]["playerData"]);
             }
             return (Exists(slot) ? "slotCorrupt" : "slotEmpty", null);
@@ -325,10 +365,10 @@ internal static class CampaignFiles {
                 continue;
             }
             var document = CampaignHistory.Document(text, slot);
+            if (document != null && !CampaignHistory.OwnedBy(document, owner))
+                throw new UnauthorizedAccessException("Campaign owner mismatch");
             var record = Decode(document);
             if (record == null) continue;
-            if (!CampaignHistory.OwnedBy(document, owner))
-                throw new UnauthorizedAccessException("Campaign owner mismatch");
             var player = record.Native.playerData;
             if (!ServerSaveData.SupportsCampaignMode(player.permadeathMode, player.bossRushMode, record.World.PlayerDataEntries))
                 throw new NotSupportedException();
@@ -385,19 +425,33 @@ internal static class CampaignFiles {
         On.GameManager.SaveGame_int_Action1 += Save;
         ModHooks.BeforePlayerDeadHook += CancelContinue;
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged += (_, next) => {
-            if (next.name != "Menu_Title") return;
-            IsolateSlots();
-            _slot = 0;
-            _guest = false;
-            _committed = null;
-            CancelContinue();
+            if (next.name == "Menu_Title") Detach();
         };
     }
 
+    internal static void TraceSave(string phase) =>
+        Logger.Info(FormattableString.Invariant($"[CampaignCheck] {DateTime.UtcNow:HHmmssfff} save={phase}"));
+
+    internal static void Detach() {
+        if (Active) TraceSave("detached");
+        IsolateSlots();
+        _slot = 0;
+        _id = Guid.Empty;
+        _guest = false;
+        _committed = null;
+        _ownerMatch = null;
+        RetryMemberSave = false;
+        _recovered = false;
+        CancelContinue();
+    }
+
     internal static void Enter(int slot, CampaignSave record) {
+        RequireInactive();
         IsolateSlots();
         var gm = global::GameManager.instance;
         _slot = slot;
+        _ownerMatch = record?.PendingOwnerMatch;
+        _savedCloaks = -1;
         _id = record?.CampaignId ?? Guid.NewGuid();
         gm.profileID = CoopSlot;
         if (record == null) {
@@ -410,25 +464,41 @@ internal static class CampaignFiles {
             gm.playerData.liftArrival = false;
             SceneData.instance = gm.sceneData = record.Native.sceneData;
         }
-        gm.inputHandler.RefreshPlayerData();
+        BindProfile(gm);
+        TraceSave(_recovered ? "recovered" : "host");
     }
 
-    internal static void EnterGuest() {
+    internal static bool EnterGuest() {
+        if (Active) {
+            TraceSave("rejected");
+            return false;
+        }
         IsolateSlots();
         var gm = global::GameManager.instance;
         _guest = true;
         gm.profileID = CoopSlot;
         gm.playerData.Reset();
         gm.sceneData.Reset();
+        BindProfile(gm);
+        TraceSave("guest");
+        return true;
+    }
+
+    private static void BindProfile(global::GameManager gm) {
+        // The native timer still refers to the previous Knight until the first
+        // scene transition. A save on quit can arrive during the initial fade.
+        ResetTimer?.Invoke(gm, null);
         gm.inputHandler.RefreshPlayerData();
     }
 
     private static void Save(On.GameManager.orig_SaveGame_int_Action1 orig, global::GameManager gm,
         int slot, Action<bool> callback) {
-        if (!Hosting && !_guest) { orig(gm, slot, callback); return; }
+        if (!Active) { orig(gm, slot, callback); return; }
         var success = false;
         string notice = null;
         try {
+            if (gm.profileID != CoopSlot || gm.playerData != PlayerData.instance || gm.sceneData != SceneData.instance)
+                throw new InvalidDataException("Inactive campaign profile");
             gm.SaveLevelState();
             var pd = gm.playerData;
             pd.SetFloat("playTime", gm.PlayTime);
@@ -438,21 +508,29 @@ internal static class CampaignFiles {
                 var record = Snapshot(new SaveGameData(pd, gm.sceneData));
                 var path = FileFor(_slot);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
+                record.PendingOwnerMatch = _ownerMatch;
                 record.CampaignSlot = _slot;
                 record.CampaignId = _id;
                 var text = JsonConvert.SerializeObject(record, Formatting.None, Settings);
-                var document = CampaignHistory.Document(text, _slot) ??
-                    throw new InvalidDataException("Incomplete campaign snapshot");
-                var next = new CampaignHistory.Commit(text, document);
+                var next = CampaignHistory.Commit.Prepare(text, _slot, _id, _committed);
                 if (next.LostProgressSince(_committed)) {
                     notice = TryCheckpoint(path, _committed.Text, CampaignHistory.Rescue) ? "rescueSaved" : "rescueFailed";
                 }
                 SafeFile.Publish(path, text, !_recovered);
                 _committed = next;
                 _recovered = false;
+                RetryMemberSave = false;
+                // Only report a count from the committed snapshot. No member keys.
+                var cloaks = record.Members.PlayerSaveData.Values.Count(member =>
+                    member.PlayerDataEntries.Exists(entry => entry.Name == "hasShadowDash" && entry.Value is true));
+                if (_savedCloaks != cloaks) {
+                    _savedCloaks = cloaks;
+                    Logger.Info(FormattableString.Invariant($"[CampaignCheck] {DateTime.UtcNow:HHmmssfff} savedCloaks={cloaks}"));
+                }
             }
             success = true;
         } catch (Exception e) {
+            TraceSave(e is InvalidDataException ? "rejected" : "failed");
             Logger.Error($"Failed to save cooperative campaign {_slot}: {e}");
         }
         callback?.Invoke(success);

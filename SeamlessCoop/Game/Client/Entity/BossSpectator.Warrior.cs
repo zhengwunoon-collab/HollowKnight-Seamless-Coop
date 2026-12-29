@@ -12,6 +12,7 @@ internal sealed partial class BossSpectator {
     private float? _warriorCue;
     private PlayMakerFSM _ghost;
     private string _ghostField;
+    internal Save.AbsentEssence Essence;
     private GameObject _warriorFolder;
 
     // The main room owns the camera and gates. Some NPCs and their dormant
@@ -71,7 +72,8 @@ internal sealed partial class BossSpectator {
     // hero reaction, resource HUD, control, camera shake and personal writes.
     private void ObserveAbsorption() {
         if (!_ghost || _ghost.ActiveStateName != "Idle" ||
-            PlayerData.instance.GetInt(_ghostField) != WarriorEssence.Absorbed) return;
+            PlayerData.instance.GetInt(_ghostField) != WarriorEssence.Absorbed ||
+            Essence?.PersonalGrave(_ghostField) == true) return;
         var ghost = _ghost;
         _ghost = null;
         var glow = ghost.GetState("Vanish Glow");

@@ -18,11 +18,19 @@ internal static class GodhomeDoor {
                 Choice, Stage, Flags, .. BitConverter.GetBytes(Request)];
     }
 
+    internal static bool Pending(byte[] data, ulong login, uint visit) =>
+        data is { Length: Header } && data[0] is Resume or Closed && visit != 0 &&
+        BitConverter.ToUInt64(data, 1) == login && BitConverter.ToUInt32(data, 9) == visit;
+
     internal static bool Read(byte[] data, ulong login, RoomStamp room, out Ticket ticket) {
         ticket = default;
-        if (data is not { Length: Header } ||
-            !(data[0] == Resume && room.Generation == 0 && login != 0 && BitConverter.ToUInt64(data, 1) == login ||
-              Finale.MatchesVisit(data[..17], login, room))) return false;
+        if (data is not { Length: Header }) return false;
+        // A login offer has no visit or generation. A room being loaded
+        // also lacks a generation, but must not accept last visit's reply.
+        if (room == default) {
+            if (data[0] != Resume || login == 0 || BitConverter.ToUInt64(data, 1) != login ||
+                BitConverter.ToUInt64(data, 9) != 0) return false;
+        } else if (!Finale.MatchesVisit(data[..17], login, room)) return false;
         ticket = new Ticket(BitConverter.ToUInt16(data, 17), BitConverter.ToUInt32(data, 19),
             data[23], data[24], data[25], BitConverter.ToUInt32(data, 26));
         return true;

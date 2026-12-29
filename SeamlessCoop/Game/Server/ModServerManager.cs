@@ -61,8 +61,15 @@ internal class ModServerManager : ServerManager {
     public override void Initialize() {
         base.Initialize();
         CampaignFiles.Install();
+        PublishGrave = CampaignFiles.CommitPersonal;
+        MonoBehaviourUtil.Instance.OnUpdateEvent += CommitGraves;
+        PublishMatch = CampaignFiles.CommitMatch;
+        MonoBehaviourUtil.Instance.OnUpdateEvent += CommitMatches;
+        MonoBehaviourUtil.Instance.OnUpdateEvent += SaveMemberProgress;
         CampaignFiles.Snapshot += native => {
             lock (_roomLock) {
+                // A regular host save can collect a pending request too.
+                if (MemberSaveDue) TakeMemberSave();
                 return new CampaignSave {
                     Native = native,
                     SplitGodhome = true,
@@ -94,6 +101,25 @@ internal class ModServerManager : ServerManager {
         };
     }
 
+    // Coalesce changes into the existing atomic campaign writer. Never invoke
+    // Unity on the network thread or snapshot a loading, dead or locked host.
+    private void SaveMemberProgress() {
+        if ((!MemberSaveDue && !CampaignFiles.RetryMemberSave) || !_managedCampaign || !Hosting || !CampaignFiles.Hosting ||
+            !SaveManager.CanSettleReward() || global::GameManager.instance.gameState != GlobalEnums.GameState.PLAYING ||
+            HeroController.instance.controlReqlinquished) return;
+        if (CampaignFiles.RetryMemberSave) CampaignFiles.TraceSave("retry");
+        lock (_roomLock) TakeMemberSave();
+        global::GameManager.instance.SaveGame();
+    }
+
+    // Under the room lock. A new request arms one retry on the next safe
+    // update. Publication disarms it. A repeated failure waits for a new
+    // request or an ordinary host save instead of retrying every frame.
+    private void TakeMemberSave() {
+        CampaignFiles.RetryMemberSave = MemberSaveDue;
+        MemberSaveDue = false;
+    }
+
     /// <summary>
     /// Callback method for when the UI requests the server to be started as a host.
     /// </summary>
@@ -101,6 +127,7 @@ internal class ModServerManager : ServerManager {
     /// <param name="fullSynchronisation">Whether full synchronisation is enabled.</param>
     private void OnRequestServerStartHost(int port, bool fullSynchronisation) {
         _managedCampaign = fullSynchronisation && CampaignFiles.Hosting;
+        MemberSaveDue = false;
         // Resolve the sender's language on the game thread, before network callbacks.
         LegacyGuestNotice = _managedCampaign && _modSettings.AutoCheckUpdates && PeerRelease.Offer != null
             ? UiManager.Label("legacyPeerBuild", PeerRelease.Local) : null;
@@ -124,7 +151,10 @@ internal class ModServerManager : ServerManager {
             if (record == null) {
                 ServerSaveData.PlayerSaveData[_modSettings.AuthKey] = SaveManager.GetCurrentSaveData(false);
             } else if (ServerSaveData.PlayerSaveData.TryGetValue(_modSettings.AuthKey, out var owner)) {
-                MatchProgress.RestoreOwner(owner, record.Native.playerData.GetBoolInternal);
+                var native = record.Native.playerData;
+                MatchProgress.RestoreOwner(owner, native.GetBoolInternal);
+                if (record.PendingOwnerMatch == null)
+                    MatchProgress.RestoreRoyalOwner(owner, native.royalCharmState, native.charmsOwned, native.GetBoolInternal);
             }
         } else if (fullSynchronisation) {
             ServerSaveData.FixedLoot = false;

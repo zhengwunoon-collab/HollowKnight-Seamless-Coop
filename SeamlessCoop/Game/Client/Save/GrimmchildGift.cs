@@ -10,6 +10,7 @@ namespace Hkmp.Game.Client.Save;
 internal static class GrimmchildGift {
     private const int GrimmchildCharm = 40;
     internal const string GotCharm = "gotCharm_40";
+    internal const string Nymm = "nymmSpoken";
     internal const string Flames = "scenesFlameCollected";
     internal const int Required = 3; // Initial Scene and Defeated NPC both write three.
     private static readonly string[][] FlameScenes = {
@@ -52,9 +53,17 @@ internal static class GrimmchildGift {
             data[fields["flamesCollected"]] = BitConverter.GetBytes(Required);
     }
 
+    // The native level starts at one even before the first meeting.
+    internal static bool StageOpen(bool met, bool present, int level, bool ritual, bool banished) =>
+        met && present && level is >= 1 and <= 3 && !ritual && !banished;
+
     // Nymm NPC / Get Charm sets both fields. Cost isn't a v25 save field.
     internal static void RestoreMelody(PlayerData pd) {
-        if (!pd.destroyedNightmareLantern || !pd.gotCharm_40) return;
+        if (!pd.destroyedNightmareLantern) return;
+        // A partial older receipt must leave the personal conversation available.
+        pd.nymmSpoken = pd.gotCharm_40;
+        if (!pd.gotCharm_40) return;
+        pd.hasCharm = true;
         pd.grimmChildLevel = 5;
         pd.charmCost_40 = 3;
         pd.CountCharms();

@@ -1,23 +1,9 @@
 using System;
-using System.Collections.Generic;
 using Hkmp.Networking.Packet.Data;
 
 namespace Hkmp.Game.Server;
 
 internal abstract partial class ServerManager {
-    // The next Boss can already own a different room. Only the Pantheon
-    // admission decision can carry the departing character to that stage.
-    private readonly Dictionary<string, (string Attempt, EncounterVitals Vitals)> _godhomeVitals = new();
-
-    // Godhome's room suffix is #attempt.stage. Only the stage can change
-    // while carrying these values into a later room.
-    private static string RunIdentity(string scene) {
-        var marker = scene.IndexOf('#');
-        if (marker < 0 || marker + 1 >= scene.Length || !char.IsDigit(scene[marker + 1])) return null;
-        var end = scene.IndexOf('.', marker);
-        return end < 0 ? scene[marker..] : scene[marker..end];
-    }
-
     private static void ReceiveVitals(ServerPlayerData peer, byte[] data) {
         if (data.Length != 20 || peer.Gifts.Login == 0 || BitConverter.ToUInt64(data, 0) != peer.Gifts.Login ||
             peer.Room.Visit == 0 || BitConverter.ToUInt32(data, 8) != peer.Room.Visit ||
@@ -28,8 +14,12 @@ internal abstract partial class ServerManager {
 
     private void LeaveChallenge(ServerPlayerData peer, string scene, ChallengeParticipants roster, bool disconnected) {
         var member = peer.AuthKey;
-        if (peer.VitalsSequence != 0 && RunIdentity(scene) is { } attempt)
-            _godhomeVitals[member] = (attempt, peer.Vitals);
+        // The leader may already have advanced, or the run may be over.
+        // Only the last room actually entered by this seat owns its report.
+        if (peer.VitalsSequence != 0 && scene.Contains("#") && RunOf(member) is { } run) {
+            var seat = run.Party[member];
+            if (seat.Peer == peer && run.Key(seat.Stage) == scene) seat.Vitals = peer.Vitals;
+        }
         if (roster == null || !roster.Entered(peer.Id, peer.Room.Visit)) return;
         if (peer.DreamDeparture is { } dream && !disconnected && roster.Dead(peer.Id, peer.Room.Visit)) {
             // Detach the continuing death before retiring the transport visit.
@@ -122,33 +112,9 @@ internal abstract partial class ServerManager {
         }
     }
 
-    private EncounterVitals GodhomeVitals(string member, string scene, bool revive) {
-        var vitals = _godhomeVitals.TryGetValue(member, out var saved) && saved.Attempt == RunIdentity(scene)
-            ? saved.Vitals : default;
-        return revive ? vitals with { Masks = 1, Blue = 0 } : vitals;
-    }
-
-    private void OfferGodhomeReturn(string member, CurrentSave save, string scene, bool revive) {
-        var dead = !revive && _arenaLives.TryGetValue(scene, out var roster) && roster.Eliminated(member);
-        var state = new EncounterReturn(scene.Split('#')[0], dead ? ReturnKind.GodhomeFallen : ReturnKind.Godhome,
-            0, 0, GodhomeVitals(member, scene, revive));
-        save.SaveData[EncounterReturn.Index] = state.Bytes();
-    }
-
-    // Commit the authorized life at stage admission. A second disconnect
-    // before the first character update must still see exactly one mask.
-    private void ApplyGodhomeRevival(ServerPlayerData peer, string scene) {
-        var member = peer.AuthKey;
-        var attempt = RunIdentity(scene);
-        if (attempt == null) return;
-        peer.Vitals = GodhomeVitals(member, scene, true);
-        _godhomeVitals[member] = (attempt, peer.Vitals);
-    }
-
     // The last disconnect can finish a fight before LeaveRun clears its seat.
     // A reused transport id must not consume that member's native return.
     private void QueueGodhomeReturn(string member, string field, string foyer, ServerPlayerData peer, bool rejoining) {
-        _godhomeVitals.Remove(member);
         if (peer != null && _playerData.TryGetValue(peer.Id, out var current) && current == peer &&
             (!rejoining || peer.CurrentScene == foyer)) return;
         // Both outcomes use the authored statue/door exit. Progress, medals,
@@ -169,8 +135,6 @@ internal abstract partial class ServerManager {
             ServerSaveData.Returns.Remove(member);
             OnWorldChanged();
         }
-        if (peer.VitalsSequence == 0 && _godhomeVitals.TryGetValue(member, out var saved) &&
-            saved.Attempt == RunIdentity(scene)) peer.Vitals = saved.Vitals;
         if (!_arenaLives.TryGetValue(scene, out var roster)) return false;
         if (roster.Away.TryGetValue(member, out var away)) peer.Vitals = away.Vitals;
         if (!roster.Eliminated(member) ||

@@ -21,6 +21,8 @@ internal interface IPartyPresence {
     void SetPartyStatus(string text);
 }
 
+internal enum SteamSendResult { Accepted, Full, Failed }
+
 internal interface ISteamPlatform : IDisposable {
     ulong LocalId { get; }
     ulong Lobby { get; }
@@ -32,7 +34,7 @@ internal interface ISteamPlatform : IDisposable {
     void JoinLobby(ulong lobby, Action<LobbyJoinResult> done);
     void LeaveLobby();
     void OpenInviteDialog();
-    void Send(ulong peer, byte[] data, int offset, int length, bool reliable);
+    SteamSendResult Send(ulong peer, byte[] frame, bool reliable);
     int Receive(byte[] buffer, out ulong from);
 }
 

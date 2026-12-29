@@ -1,6 +1,5 @@
 // HKMultiplayerMOD 9b677116, MIT, Yesid Robayo. See THIRD_PARTY.md.
 using System;
-using System.Linq;
 using Newtonsoft.Json.Linq;
 
 namespace Hkmp.Game.Server.Save;
@@ -22,6 +21,10 @@ internal sealed class CharacterSummary {
     /// <summary>Segundos que el tiempo jugado puede bajar sin contar como pérdida (redondeos y guardados cruzados).</summary>
     private const float PlayTimeSlack = 120f;
 
+    private int _abilities;
+    private readonly int[] _spells = new int[SpellLevels.Length];
+    private int _royal;
+    private long _permanentCharms;
     public float PlayTime { get; private set; }
     public int Masks { get; private set; }
     public int Vessels { get; private set; }
@@ -42,11 +45,38 @@ internal sealed class CharacterSummary {
         // Cada vasija son 33 de alma de reserva
         summary.Vessels = (int) Number(data, "MPReserveMax") / 33;
         summary.NailUpgrades = (int) Number(data, "nailSmithUpgrades");
-        summary.Abilities = AbilityFlags.Count(name => Flag(data, name)) + SpellLevels.Sum(name => (int) Number(data, name));
-        summary.Charms = Enumerable.Range(1, 40).Count(i => Flag(data, "gotCharm_" + i));
+        for (var i = 0; i < AbilityFlags.Length; i++) {
+            if (!Flag(data, AbilityFlags[i])) continue;
+            summary._abilities |= 1 << i;
+            summary.Abilities++;
+        }
+        for (var i = 0; i < SpellLevels.Length; i++) {
+            summary._spells[i] = (int) Number(data, SpellLevels[i]);
+            summary.Abilities += summary._spells[i];
+        }
+        summary._royal = (int) Number(data, "royalCharmState");
+        for (var i = 1; i <= 40; i++) {
+            var field = "gotCharm_" + i;
+            if (!Flag(data, field)) continue;
+            summary.Charms++;
+            if (MatchProgress.Permanent(field)) summary._permanentCharms |= 1L << i;
+        }
         summary.Geo = (int) Number(data, "geo");
         summary.Essence = (int) Number(data, "dreamOrbs");
         return summary;
+    }
+
+    // Compare the same Knight's permanent receipts, not the number of skills.
+    // A new spell cannot pay for the disappearance of an older movement skill.
+    internal bool RetainsPermanent(CharacterSummary before, bool restoringPaidNail = false) {
+        if ((_abilities & before._abilities) != before._abilities ||
+            (_permanentCharms & before._permanentCharms) != before._permanentCharms ||
+            Masks < before.Masks || Vessels < before.Vessels || (!restoringPaidNail && NailUpgrades < before.NailUpgrades) ||
+            !MatchProgress.RoyalTransition(before._royal, _royal)) return false;
+        for (var i = 0; i < SpellLevels.Length; i++) {
+            if (_spells[i] < before._spells[i]) return false;
+        }
+        return true;
     }
 
     // A warning only. Geo and Essence are spendable, and one charm may disappear normally.

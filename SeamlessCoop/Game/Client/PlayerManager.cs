@@ -244,11 +244,9 @@ internal class PlayerManager {
     /// <param name="position">The new position of the player.</param>
     /// <param name="ridingLift">True while grounded on a native City lift.</param>
     /// <param name="smooth">Repeated stalls in this client's delivery stream.</param>
-    public void UpdatePosition(ushort id, Vector2 position, bool ridingLift = false, bool smooth = false) {
-        if (!_playerData.TryGetValue(id, out var playerData) || !playerData.IsInLocalScene) {
-            // Logger.Info($"Tried to update position for ID {id} while player data did not exists");
-            return;
-        }
+    /// <returns>Whether the position reached the local interpolator.</returns>
+    public bool UpdatePosition(ushort id, Vector2 position, bool ridingLift = false, bool smooth = false) {
+        if (!_playerData.TryGetValue(id, out var playerData) || !playerData.IsInLocalScene) return false;
 
         var playerContainer = playerData.PlayerContainer;
         if (playerContainer) {
@@ -258,7 +256,9 @@ internal class PlayerManager {
 
             playerContainer.GetComponent<PositionInterpolation>().SetNewPosition(unityPosition,
                 smooth && !ridingLift && playerData.LiveBody);
+            return true;
         }
+        return false;
     }
 
     /// <summary>

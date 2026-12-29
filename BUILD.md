@@ -1,6 +1,6 @@
-# Building Public Beta 0.5.0-rc.35
+# Building Public Beta 0.5.0-rc.36
 
-This source snapshot by NOON is for the rc.35 public beta. It contains the modified HKMP client and embedded host, SSMP adaptations, installer, updater and diagnostic sources, lockfiles, signal artwork, build inputs and third-party notices. You can build the mod from this checkout without original Git history or a signing key.
+This source snapshot by NOON is for the rc.36 public beta. It contains the modified HKMP client and embedded host, SSMP adaptations, installer, updater and diagnostic sources, lockfiles, signal artwork, build inputs and third-party notices. You can build the mod from this checkout without original Git history or a signing key.
 
 ## Mod and embedded host
 
@@ -24,14 +24,14 @@ For testing, close the game, retain the original module and substitute your buil
 
 ## GitHub updater
 
-- [pin.txt](tooling/player/github-update/pin.txt) contains the SHA-256 of the matching `SeamlessUpdate.exe` and a flag of `0` for a single source. The companion is unchanged from rc.25. Use the one in the rc.35 Setup ZIP. The mod checks its digest before launch.
+- [pin.txt](tooling/player/github-update/pin.txt) contains the SHA-256 of the matching `SeamlessUpdate.exe` and a flag of `0` for a single source. The companion is unchanged from rc.25. Use the one in the rc.36 Setup ZIP. The mod checks its digest before launch.
 - [policy.json](tooling/player/github-update/policy.json) contains the production public key, GitHub source and supported platform layout embedded in the companion. See [release.py](tooling/player/release.py) for the companion's build inputs. Both files are public. The private key is excluded from public builds. The raw public key has SHA-256 `d6fa75ca6c9d02ddf271241be02cdcd7a58b56661b223768e5b0591e0435be3c`.
 - The companion resolves version tags only in the pinned repository. The release carries `Update-release.signed`, `Update-HKMP.bin` and `Update-BouncyCastle.Cryptography.bin`. The two binary assets are the original mod and dependency bytes in manifest order. Keep compatible companion and layout pins across incremental releases. A change to either requires a new full installer.
 - The companion uses the public GitHub Releases API without credentials or player data. It verifies the Ed25519 signature on the release manifest and the length and SHA-256 of each changed file. Incremental updates cover `HKMP.dll` and `BouncyCastle.Cryptography.dll`. Changes to the updater, public key, distribution source or platform require a new full Setup.
 
 ## Optional Windows tools
 
-The full packaging pipeline in [package.py](tooling/player/package.py) expects local verification reports. The public helper uses its compiler function and the [rc.35 Setup manifest](tooling/player/rc35-plan.json). Obtain the independent Setup ZIP from this release, verify its SHA-256, and extract it outside the checkout. Use Python 3.12 and the .NET Framework 4.7.2 reference assemblies (the 1.0.3 Microsoft.NETFramework.ReferenceAssemblies.net472 NuGet package, under `build/.NETFramework/v4.7.2`). Provide the directory containing `dotnet.exe` and the reference directory containing `mscorlib.dll`.
+The full packaging pipeline in [package.py](tooling/player/package.py) expects local verification reports. The public helper uses its compiler function and the [rc.36 Setup manifest](tooling/player/rc36-plan.json). Obtain the independent Setup ZIP from this release, verify its SHA-256, and extract it outside the checkout. Use Python 3.12 and the .NET Framework 4.7.2 reference assemblies (the 1.0.3 Microsoft.NETFramework.ReferenceAssemblies.net472 NuGet package, under `build/.NETFramework/v4.7.2`). Provide the directory containing `dotnet.exe` and the reference directory containing `mscorlib.dll`.
 
 ```powershell
 python tooling/player/build_public.py "X:\extracted-setup" "X:\dotnet" "X:\net472-reference-directory" "X:\new-output"

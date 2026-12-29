@@ -45,7 +45,7 @@ internal sealed class CombatArea {
     internal CombatArea(Collider2D native, IEnumerable<PlayMakerFSM> gates, Vector2 anchor, bool interiorAnchor = false) {
         _native = native;
         _span = native is BoxCollider2D region ? Extent(region) : native ? native.bounds : default;
-        var candidates = new List<(Vector2 Center, bool Vertical)>();
+        var candidates = new List<(Vector2 Center, bool Vertical, float HalfDepth)>();
         foreach (var fsm in gates) {
             if (!fsm.TryGetComponent(out BoxCollider2D gate)) continue;
             var box = Extent(gate);
@@ -54,9 +54,9 @@ internal sealed class CombatArea {
             if (native && !interiorAnchor && (vertical
                 ? box.max.y < _span.min.y || box.min.y > _span.max.y
                 : box.max.x < _span.min.x || box.min.x > _span.max.x)) continue;
-            candidates.Add((box.center, vertical));
+            candidates.Add((box.center, vertical, gate.isTrigger ? 0 : vertical ? box.extents.x : box.extents.y));
         }
-        foreach (var (center, vertical) in candidates) {
+        foreach (var (center, vertical, halfDepth) in candidates) {
             var inside = 0f;
             var count = 0;
             foreach (var other in candidates) {
@@ -68,7 +68,13 @@ internal sealed class CombatArea {
             var side = interiorAnchor ? (vertical ? anchor.x : anchor.y) - axis : inside / count - axis;
             if (Mathf.Approximately(side, 0)) side = (vertical ? anchor.x : anchor.y) - axis;
             if (Mathf.Approximately(side, 0)) continue;
-            _planes.Add((center, vertical, side > 0 ? 1 : -1));
+            // Keep the gate center for orientation. A solid gate must be
+            // safe to close behind the Knight over its entire thickness.
+            var sign = side > 0 ? 1 : -1;
+            var face = center;
+            if (vertical) face.x += sign * halfDepth;
+            else face.y += sign * halfDepth;
+            _planes.Add((face, vertical, sign));
             _vertical |= vertical;
             _horizontal |= !vertical;
         }

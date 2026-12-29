@@ -1,46 +1,82 @@
-# [下载完整安装包 · Download Setup for Windows x64](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.35/SeamlessCoop-Setup-0.5.0-rc.35.zip)
+# [下载完整安装包 · Download Setup for Windows x64](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.36/SeamlessCoop-Setup-0.5.0-rc.36.zip)
 
-**NOON · Public Beta 0.5.0-rc.35 · Steam 1.5.12620 · 2–6 人 / players**
+**NOON · Public Beta 0.5.0-rc.36 · Steam 1.5.12620 · 2–6 人 / players**
 
 **更新前请关闭游戏，各自备份 `%LOCALAPPDATA%\SeamlessCoopSteam\Profile`。所有队友都要更新。**<br>
 **Close the game and back up the profile above on each PC. Everyone needs the update.**
 
-- **GitHub rc.30**　标题画面选 **无缝联机 → 模组更新 → 下载更新 → 退出并安装**，无需读档。<br>
+- **GitHub rc.30 / rc.35**　标题画面选 **无缝联机 → 模组更新 → 下载更新 → 退出并安装**，无需读档。<br>
   From the title screen, choose **Seamless Co-op → Mod updates → Download update → Quit and install**.
-- **首次安装、同版本号私测包或无法在线更新**　完整解压上方安装包，运行 `Setup.exe`，在游戏目录选择安装或更新，再从 Steam 启动。<br>
-  **New install, private build with the same version number or no online update?** Extract the full ZIP, run `Setup.exe`, install or update in your game folder, then launch from Steam.
+- **首次安装、同版本号构建或无法在线更新**　完整解压上方安装包，运行 `Setup.exe`，在游戏目录选择安装或更新，再从 Steam 启动。<br>
+  **New install, build with the same version number or no online update?** Extract the full ZIP, run `Setup.exe`, install or update in your game folder, then launch from Steam.
 
-[中文指南](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/blob/main/README.zh-CN.md) · [English guide](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop#readme) · [SHA-256](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.35/SHA256SUMS-0.5.0-rc.35.txt)
+[中文指南](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/blob/main/README.zh-CN.md) · [English guide](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop#readme) · [SHA-256](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.36/SHA256SUMS-0.5.0-rc.36.txt)
 
-## 自 rc.30 以来的变化 · Changes since rc.30
+## 自 rc.35 以来的变化
 
-- 修复进入已有人停留的房间时，暗影因游戏资源尚未就绪而没有出现的问题。旧档恢复需要有效的个人暗影记录。
-- 改进辐光和无上辐光交接时的平台、虚空上升和攀升检查点恢复。已开始攀升的战斗中，存活玩家重进时使用已抵达的检查点。
-- 修复部分玩家仍在连接时房主结束房间留下网络线程的问题。改善生成过大量敌人和物件的房间里，后来者收到的同步数据。建议全员更新。
-- 标题页空闲时，网络检查失败会在 15 秒和 60 秒后重试。按渠道保留最多 72 小时的已验签提示。新旧版混用时也会提醒。旧房主通过聊天接收提示，全房可见，使用发送方的语言。关闭自动检查可停止发送。提示不会自动安装更新。备用页面只提供已签名的版本信息。
-- 改进二见大黄蜂的迟到入场与战后对话。失败冠军团灭后，场外的队友可接手新一轮战斗。修正部分梦境战血条、提示遮挡和死亡观战后复活位置。
-- 修正部分远程敌人追击与开火目标不一致、失去目标时发射异常，以及灵魂圣所部分隐藏敌人的接触判定。
-- 改进残破容器战后开门、粪虫防御者的水泵与跨图机关同步、藤蔓平台和参战者成就判定。旧档恢复依赖已记录的击败或机关进度，无法凭队友进度补发个人奖励。
-- 双方都支持新版直连时，乱序到达的房间数据可按顺序重组，减少等怪时间。掉线诊断增加黑冲拾取、超时、离开和重连记录，只在本机导出。
-- 修正部分跨图观战贴图。安装与修复会检查场景数据，诊断能识别缺失或空索引。更新时更严格地检查安装版本和缺失文件。联机失败会区分模组、游戏、额外模组和房间码问题。
+**建议全队一起更新。** 旧版进入深渊最右侧的房间后，可能在领取黑冲之前就失去同步。旧版本在装备任性的指南针或开启全员地图位置时，可能发送无效坐标，导致队友消失、无法观战，甚至超时。现在无法定位的房间会暂时隐藏地图标记，回到能定位的房间后恢复。已修正这一条明确的掉线路径，其他原因造成的掉线仍需排查。
 
-黑冲拾取时队友掉线、失败冠军重进秒死、灵魂圣所的“错误”隐形和 Steam 实际成就解锁仍需验证。若有人掉线，请全员立即用 Diagnostics.exe 保存报告，记下时间、谁拿了黑冲、谁先掉线和连接方式。请勿公开原始日志、存档或房间码。
+### 可以向任何在线队友追平进度
 
-- Fixed a case where a Shade did not appear because the room received its record before the native prefab was ready. Recovery requires an existing personal Shade record.
-- Improved platforms, void rise and climb checkpoints when control of Radiance or Absolute Radiance changes hands. Living players returning during the climb can use an established checkpoint.
-- Fixed a server listener that could remain active when closing a room during connection. Improved catch-up in rooms with a long history of spawned enemies and objects. Update the whole party for best results.
-- Idle title-screen checks retry after 15 and 60 seconds on network failure. Verified notices can be cached for up to 72 hours per channel. Mixed-version parties can also see reminders. An older host receives a room-wide chat message in the sender’s language. Turning off automatic checks stops you sending these reminders. Notifications do not install updates. The fallback page carries signed version information only.
-- Improved late entry and post-fight dialogue for Hornet Sentinel. After a Failed Champion wipe, players outside the arena can take over a fresh attempt. Addressed missing Dream Boss bars, overlapping spectator prompts and revival position drift.
-- Fixed pursuit and firing targets diverging in some ranged enemies, firing after a target disappears and some hidden contact hazards in Soul Sanctum.
-- Improved Broken Vessel exits, Dung Defender pump and cross-room switch propagation, vine platforms and achievement eligibility for participants. Recovery relies on an existing defeat or switch record. A teammate’s progress alone cannot restore personal rewards.
-- On direct connections between supporting builds, out-of-order room data can be reassembled to reduce enemy loading delays. Local diagnostics now record Shade Cloak acquisition, timeouts, departures and reconnection events. Reports are never uploaded automatically.
-- Fixed some cross-room spectator textures. Setup checks local scene data and diagnostics detect empty or missing indexes. Installation checks guard against replacing the wrong version when files are missing. Connection messages distinguish mod, game, add-on and room code problems.
+房主开启功能后，坐上长椅，从「队友」里选择「追平队友进度」。房主也可以选客机。每次选一人，先看自己能获得什么，再决定是否确认。队友可以在别的房间继续游戏，双方已有的进度和物品都会保留。
 
-We still need reports on peers disconnecting during Shade Cloak acquisition, instant death on Failed Champion re-entry, invisible Mistakes and actual Steam achievement unlocks. After a disconnect, have each player save a report with Diagnostics.exe. Note the time, who took Shade Cloak, who disconnected first and how you connected. Keep raw logs, saves and room codes private.
+- 默认勾选骨钉与骨钉技、移动能力、法术、面具与灵魂、普通护符、护符槽和基础永久物品。
+- 地图与导航、电车通行证、进阶梦境能力、白色碎片与国王之魂分别选择，默认关闭。已有一半白色碎片时，可以从拥有另一半的队友处补齐。即使全选，获得白色碎片或国王之魂前仍要再次确认。
+- **追平国王之魂不会获得虚空之心。** 仍需本人装备国王之魂，到出生地完成回忆。前四门的共同进度不能替代第五门的个人资格。
+- 追平进阶梦境能力可以在零精华时获得已唤醒的梦之钉。不会复制精华余额、梦之门位置、吉欧、消耗品、个人成就或挑战奖章。
+
+### 老战役与个人奖励
+
+- 新成员加入时会继承已完成的共享战斗和相应通路。改善水晶守卫长椅、孵卵的毛里克等地点的状态一致性。无需先追平个人装备。
+- 符合条件的新成员可以带上梦之钉，回到战役里已完成并吸收的战士之梦墓地，每处亲自领一次个人精华。不会重开战斗。无法确定旧档是否已经发过的奖励不会自动补发。
+- **幼虫之歌、蜕变挽歌请本人回到幼虫之家。** 达到对应奖励阶段但缺少护符的玩家，包括房主，可以在幼虫之父处补领。普通护符追平不包含这两枚，不重复发放吉欧。格林相关护符仍要遵循本人适用的剧情分支。
+- 改善碎片、护符槽、追平记录和复活点保存。修正房主恢复已结清的骨钉等级后，队友后续进度可能无法写入的情况。若旧版掉线时黑冲没有保存，请先更新全队版本，重进核对后本人再到原地领取。
+
+### 联机与战斗
+
+- 改善连续切图、队友停下后的显示、重连和暂停菜单「队友」入口恢复。减少异常角色、敌人或攻击数据对同一批正常更新的影响。修正敌人连续改变大小和朝向时，后进房的队友可能看到错误大小的问题。
+- 直连自动重连时，进度和取消提示不再叠在标题上。改善 Steam 临时发不出消息时的重试，诊断报告能帮助区分收不到消息、消息无法读取和存档未完成。
+- 修正二见大黄蜂时后到者可能被提前封路，以及飞针途中加入失败的问题。修正进房再开启首领血条时血条可能缺失的问题。
+- 修正斗兽场进场时角色可能无法挥钉的情况。改善电车到站、车门和上下车同步，以及梦境返回、个人暗影回收和五门转场后的观战恢复。
+- 修正部分旧档把地面复活点与长椅混用的问题。在有可靠记录时恢复本人的复活点。改善无上辐光升天时的进度恢复。
+- 安装工具会更完整地检查跨图观战资源。更新后仍无法正常观战时，请使用同渠道完整安装包修复。遇到队友突然消失，请在第一次异常和超时后各保存一份诊断报告。
+- 修正多人同时打开万神殿入口时，队友先开始挑战后，其他人的菜单可能无法继续操作的问题。请核对当前挑战的束缚，再次选择「开始」加入。
+- 修正白色防御者投掷或钻出地面时，队友可能看不到粪球的问题。
+
+## Changes since rc.35
+
+**Please update everyone in the party.** With Wayward Compass equipped or party map positions forced on, older builds could send invalid coordinates in the Shade Cloak room. Teammates could disappear and spectating could stop working before anyone picked up the ability. The connection could then time out. Map markers now hide when a room has no usable map position and return when coordinates become available. Other causes of timeouts remain under investigation.
+
+### Match an online teammate
+
+When the host enables progress matching, sit at a bench and open Match Teammate Progress in the party menu. Even the host can choose a guest. Choose one teammate per visit to the selection screen, review your gains and confirm. The other player can keep exploring. Neither character gives up any progress.
+
+- The seven default groups cover Nail upgrades and Arts, movement, spells, Masks and Soul, eligible charms, charm notches and basic permanent items.
+- Maps and navigation, Tram Pass, advanced Dream abilities, and White Fragments and Kingsoul are separate options, off by default. Opposite fragments combine. Matching a fragment or Kingsoul always requires extra confirmation, even after Select All.
+- **Kingsoul does not grant Void Heart.** Equip Kingsoul and complete the Birthplace memory yourself. Shared completion of the first four Pantheons cannot replace personal qualification for the fifth.
+- You can match the Awoken Dream Nail at zero Essence. Matching leaves your Essence balance, Dreamgate destination, Geo, consumables, achievements and challenge medals alone.
+
+### Returning campaigns and personal rewards
+
+- New members inherit cleared campaign encounters and shared routes before matching. Improved consistency at the Crystal Guardian bench and Brooding Mawlek arena.
+- Eligible newcomers can bring the Dream Nail to each settled Warrior Dream grave and personally claim its Essence once. The fight stays cleared. Ambiguous historical claims are not automatically paid again.
+- **Visit Grubhome in person for Grubsong and Grubberfly’s Elegy.** Eligible players, including hosts, can collect missing charms from Grubfather after the relevant milestones. They are excluded from ordinary charm matching. Past Geo rewards stay settled. Grimm-related rewards still respect the story branch.
+- Improved fragment, notch, matched pickup and respawn records. Restoring the host’s last paid Nail grade could previously block a guest’s next save. If Shade Cloak never reached the host before a disconnect, check your character after everyone updates and revisit the original pickup if needed.
+
+### Multiplayer and combat
+
+- Improved transitions, stationary teammate positions, reconnection and recovery of the pause-menu entry. Bad local movement, enemy and combat samples are less likely to interrupt other updates. Enemies that resize and then turn around now retain their size for late arrivals.
+- Direct connection retries no longer overlap the title. Improved retries when Steam temporarily cannot send messages. Local reports help distinguish missing messages, unreadable updates and incomplete saves.
+- Fixed premature barriers and a failure to join Hornet Sentinel mid-throw. Fixed missing Boss bars when enabling them after entering a room.
+- Fixed a Colosseum entrance fault that could prevent Nail attacks. Improved Tram boarding and exits, dream returns, interrupted Shade recovery and spectator restoration across Pantheon transitions.
+- Fixed a mix-up between ground respawns and bench records in some older saves. Recovery uses the player's own records where available. Improved progress recovery during the Absolute Radiance climb.
+- Setup checks the cross-room spectator index more thoroughly. If spectating still fails, repair with the full package from the same channel. If a teammate disappears, save a diagnostic report immediately and another after the timeout.
+- Fixed a Pantheon menu lock when another player started while your selection screen was open. Review the active bindings and select Begin again to join.
+- Improved synchronization of White Defender’s thrown projectiles and the smaller balls from his underground attacks.
 
 [反馈问题 · Report a problem](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/issues/new)
 
-- [Manual ZIP · 手动安装包](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.35/SeamlessCoop-Manual-0.5.0-rc.35.zip) is an alternative for a new installation. Run `Platform\Setup.exe` first. Files starting with `Update-` are for the in-game updater only.<br>
+- [Manual ZIP · 手动安装包](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.36/SeamlessCoop-Manual-0.5.0-rc.36.zip) is an alternative for a new installation. Run `Platform\Setup.exe` first. Files starting with `Update-` are for the in-game updater only.<br>
   手动安装请先运行 `Platform\Setup.exe`，与完整安装包二选一。`Update-` 开头的文件只供游戏内更新器使用。
 
 ---

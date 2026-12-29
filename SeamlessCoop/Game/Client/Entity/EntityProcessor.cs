@@ -29,6 +29,7 @@ internal class EntityProcessor {
     private static BossSpectator _boss;
     private static EntityManager _manager;
     internal bool EncounterSpawn { get; init; }
+    internal bool ClearedBattle { get; init; }
 
     /// <summary>
     /// The last used entity ID.
@@ -106,10 +107,12 @@ internal class EntityProcessor {
     /// top-level entries.</param>
     /// <param name="parentClientObject">The client object of the parent entity for this entity or null if no such
     /// parent exists.</param>
+    /// <param name="localChild">Reserve a saved actor's child slot without creating a replica.</param>
     private void Process(
-        GameObject gameObject, 
+        GameObject gameObject,
         IEnumerable<EntityRegistryEntry> entries = null,
-        GameObject parentClientObject = null
+        GameObject parentClientObject = null,
+        bool localChild = false
     ) {
         EntityRegistryEntry foundEntry;
 
@@ -172,6 +175,18 @@ internal class EntityProcessor {
             }
         }
 
+        // A persistent controller restores the authored body on Start. Do
+        // not clone it first or promote its dormant replica on an empty visit.
+        // Preserve all v25 slots, including the Mawlek arms, head and dummy.
+        if (localChild || ClearedBattle && (foundEntry.EncounterMember && foundEntry.BossTargetDecisions != null ||
+            foundEntry.Type is EntityType.CrystalGuardianLaser or EntityType.WatcherKnight)) {
+            LocalSlots.Add(id);
+            if (foundEntry.Children != null) {
+                foreach (var child in gameObject.GetChildren()) Process(child, foundEntry.Children, localChild: true);
+            }
+            return;
+        }
+
         // Keep the historical slot even for a local preloaded drop.
         if (gameObject.TryGetComponent<PreInstantiateGameObject>(out _) &&
             gameObject.transform.parent is { } source && Entity.PickupCorpse(source.gameObject) == gameObject) {
@@ -199,15 +214,16 @@ internal class EntityProcessor {
             LocalSlots.Add(id);
             return;
         }
-        // The final gate opens its own camera lock on local entry. Its
-        // collider extends into the approach corridor, so mirroring that
-        // child would leave a late Knight off-screen. Keep the v25 slot.
+        // Local entry opens each arena's own camera lock. Mirroring that
+        // child leaves a late Knight off-screen on the approach. Keep the v25 slot.
         if (_netClient.UpdateManager.BossRetry &&
             (BossRoster.Warrior(gameObject.scene.name) &&
                 (foundEntry.Type == EntityType.BattleGate && foundEntry.FsmName == "Control" ||
                  foundEntry.Type == EntityType.CameraLockArea) ||
-             gameObject.scene.name == Finale.Core && foundEntry.Type == EntityType.CameraLockArea &&
-                gameObject.transform.parent?.name == "Gate")) {
+             foundEntry.Type == EntityType.CameraLockArea &&
+                (gameObject.scene.name == Finale.Core && gameObject.transform.parent?.name == "Gate" ||
+                 _netClient.UpdateManager.HornetAdmission && gameObject.scene.name == BossRoster.SentinelRoom &&
+                    gameObject.transform.parent?.name == "Battle Scene"))) {
             LocalSlots.Add(id);
             return;
         }
