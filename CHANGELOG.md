@@ -32,6 +32,7 @@ When the host enables progress matching, sit at a bench and open Match Teammate 
 - Fixed a Colosseum entrance fault that could prevent Nail attacks. Improved Tram boarding and exits, dream returns, interrupted Shade recovery and spectator restoration across Pantheon transitions.
 - Fixed a mix-up between ground respawns and bench records in some older saves. Recovery uses the player's own records where available. Improved progress recovery during the Absolute Radiance climb.
 - Setup checks the cross-room spectator index more thoroughly. If spectating still fails, repair with the full package from the same channel. If a teammate disappears, save a diagnostic report immediately and another after the timeout.
+- Fixed a Pantheon menu lock when another player started while your selection screen was open. Review the active bindings and select Begin again to join.
 - Improved synchronization of White Defender’s thrown projectiles and the smaller balls from his underground attacks.
 
 ### GitHub updates

@@ -204,6 +204,12 @@ internal sealed class GodhomeEntry {
                     if (buttons[i].Selected != ((offer.Choice & 1 << i) != 0)) buttons[i].OnSubmit(null);
             } finally { _applying = false; }
         }
+        // Proceed clears selection before Begin. If a teammate started first,
+        // the server returns a revised offer for review. Restore the native
+        // first control without accepting the new attempt on the player's behalf.
+        if (_doorMenu && EventSystem.current && !EventSystem.current.currentSelectedGameObject &&
+            _doorMenu.GetComponent<CanvasGroup>().interactable)
+            EventSystem.current.SetSelectedGameObject(_doorMenu.boundNailButton.gameObject);
     }
 
     internal void FinishVisit() {

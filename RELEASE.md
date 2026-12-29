@@ -40,6 +40,7 @@
 - 修正斗兽场进场时角色可能无法挥钉的情况。改善电车到站、车门和上下车同步，以及梦境返回、个人暗影回收和五门转场后的观战恢复。
 - 修正部分旧档把地面复活点与长椅混用的问题。在有可靠记录时恢复本人的复活点。改善无上辐光升天时的进度恢复。
 - 安装工具会更完整地检查跨图观战资源。更新后仍无法正常观战时，请使用同渠道完整安装包修复。遇到队友突然消失，请在第一次异常和超时后各保存一份诊断报告。
+- 修正多人同时打开万神殿入口时，队友先开始挑战后，其他人的菜单可能无法继续操作的问题。请核对当前挑战的束缚，再次选择「开始」加入。
 - 修正白色防御者投掷或钻出地面时，队友可能看不到粪球的问题。
 
 ## Changes since rc.35
@@ -70,6 +71,7 @@ When the host enables progress matching, sit at a bench and open Match Teammate 
 - Fixed a Colosseum entrance fault that could prevent Nail attacks. Improved Tram boarding and exits, dream returns, interrupted Shade recovery and spectator restoration across Pantheon transitions.
 - Fixed a mix-up between ground respawns and bench records in some older saves. Recovery uses the player's own records where available. Improved progress recovery during the Absolute Radiance climb.
 - Setup checks the cross-room spectator index more thoroughly. If spectating still fails, repair with the full package from the same channel. If a teammate disappears, save a diagnostic report immediately and another after the timeout.
+- Fixed a Pantheon menu lock when another player started while your selection screen was open. Review the active bindings and select Begin again to join.
 - Improved synchronization of White Defender’s thrown projectiles and the smaller balls from his underground attacks.
 
 [反馈问题 · Report a problem](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/issues/new)
