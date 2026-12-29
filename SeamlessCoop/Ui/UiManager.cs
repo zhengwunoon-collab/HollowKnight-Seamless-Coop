@@ -245,6 +245,7 @@ internal partial class UiManager : IUiManager {
             }
         };
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged += (_, newScene) => {
+            if (newScene.name == "Menu_Title") _netClient.TraceLifecycle("title");
             var isNonGamePlayScene = SceneUtil.IsNonGameplayScene(newScene.name);
             
             eventSystem.enabled = !isNonGamePlayScene;
@@ -284,7 +285,7 @@ internal partial class UiManager : IUiManager {
                 ShowCampaignChoices(Label("soloSaves"), new() {
                     (Label("nativeSaves"), () => Open(true)),
                     (Label("legacySaves"), () => Open(false))
-                }, self.UIGoToMainMenu);
+                }, ReturnToTitle);
             }
             self.StartCoroutine(ChooseProfile());
         };
@@ -326,6 +327,7 @@ internal partial class UiManager : IUiManager {
         };
 
         On.UIManager.ReturnToMainMenu += (orig, self) => {
+            if (_netClient.IsConnected) _netClient.TraceLifecycle("quit");
             if (CampaignFiles.Hosting) GM.SaveGame();
             RequestClientDisconnectEvent?.Invoke();
             RequestServerStopHostEvent?.Invoke();
@@ -410,6 +412,9 @@ internal partial class UiManager : IUiManager {
     /// Return to the main menu from in-game. Used whenever the player disconnects from the current server.
     /// </summary>
     public void ReturnToMainMenuFromGame() {
+        _netClient.TraceLifecycle("return");
+        // GameManager's forced DontSave path bypasses the UIManager quit hook.
+        RequestServerStopHostEvent?.Invoke();
         IH.StopUIInput();
         
         UM.StartCoroutine(GM.ReturnToMainMenu(
@@ -522,16 +527,23 @@ internal partial class UiManager : IUiManager {
         _connectMenu = _steamMenu = ConnectionScreen(false);
     }
 
+    // GoToMainMenu does not hide the Modding API's dynamic menu.
+    private static void ReturnToTitle() {
+        UM.StartCoroutine(UM.HideCurrentMenu());
+        UM.UIGoToMainMenu();
+    }
+
     private MenuScreen ConnectionScreen(bool direct) {
         var form = _connectInterface;
         var controls = form.Controls(direct);
         void Back(MenuSelectable _) {
+            if (_netClient.ConnectionStatus == ClientConnectionStatus.Connecting)
+                RequestClientDisconnectEvent?.Invoke();
             if (_connectMenu == _ipMenu) {
                 SwitchConnection(false);
                 return;
             }
-            UM.StartCoroutine(UM.HideCurrentMenu());
-            UM.UIGoToMainMenu();
+            ReturnToTitle();
             _connectGroup.SetActive(false);
         }
 
@@ -696,6 +708,7 @@ internal partial class UiManager : IUiManager {
     /// </summary>
     /// <param name="result">The result of the failed connection.</param>
     public void OnFailedConnect(ConnectionFailedResult result) {
+        if (AbortHostLogin()) ReturnFromSteam();
         if (Steam?.Client != null) Steam.Close();
         _connectInterface.OnFailedConnect(result);
     }
@@ -704,6 +717,7 @@ internal partial class UiManager : IUiManager {
     /// Callback method for when the client disconnects.
     /// </summary>
     public void OnClientDisconnect() {
+        if (AbortHostLogin()) ReturnFromSteam();
         if (Steam is { Hosting: false, Client: not null }) Steam.Close();
         InternalChatBox.HideChatInput();
         _connectInterface.OnClientDisconnect();

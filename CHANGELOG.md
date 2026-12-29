@@ -4,6 +4,40 @@
 
 These are public Windows builds. Everyone in a session should use the same version. Dates use UTC.
 
+## [v0.5.0-rc.36](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.36) · Public beta
+
+**Please update everyone in the party.** With Wayward Compass equipped or party map positions forced on, older builds could send invalid coordinates in the Shade Cloak room. Teammates could disappear and spectating could stop working before anyone picked up the ability. The connection could then time out. Map markers now hide when a room has no usable map position and return when coordinates become available. Other causes of timeouts remain under investigation.
+
+### Match an online teammate
+
+When the host enables progress matching, sit at a bench and open Match Teammate Progress in the party menu. Even the host can choose a guest. Choose one teammate per visit to the selection screen, review your gains and confirm. The other player can keep exploring. Neither character gives up any progress.
+
+- The seven default groups cover Nail upgrades and Arts, movement, spells, Masks and Soul, eligible charms, charm notches and basic permanent items.
+- Maps and navigation, Tram Pass, advanced Dream abilities, and White Fragments and Kingsoul are separate options, off by default. Opposite fragments combine. Matching a fragment or Kingsoul always requires extra confirmation, even after Select All.
+- **Kingsoul does not grant Void Heart.** Equip Kingsoul and complete the Birthplace memory yourself. Shared completion of the first four Pantheons cannot replace personal qualification for the fifth.
+- You can match the Awoken Dream Nail at zero Essence. Matching leaves your Essence balance, Dreamgate destination, Geo, consumables, achievements and challenge medals alone.
+
+### Returning campaigns and personal rewards
+
+- New members inherit cleared campaign encounters and shared routes before matching. Improved consistency at the Crystal Guardian bench and Brooding Mawlek arena.
+- Eligible newcomers can bring the Dream Nail to each settled Warrior Dream grave and personally claim its Essence once. The fight stays cleared. Ambiguous historical claims are not automatically paid again.
+- **Visit Grubhome in person for Grubsong and Grubberfly’s Elegy.** Eligible players, including hosts, can collect missing charms from Grubfather after the relevant milestones. They are excluded from ordinary charm matching. Past Geo rewards stay settled. Grimm-related rewards still respect the story branch.
+- Improved fragment, notch, matched pickup and respawn records. Restoring the host’s last paid Nail grade could previously block a guest’s next save. If Shade Cloak never reached the host before a disconnect, check your character after everyone updates and revisit the original pickup if needed.
+
+### Multiplayer and combat
+
+- Improved transitions, stationary teammate positions, reconnection and recovery of the pause-menu entry. Bad local movement, enemy and combat samples are less likely to interrupt other updates. Enemies that resize and then turn around now retain their size for late arrivals.
+- Direct connection retries no longer overlap the title. Improved retries when Steam temporarily cannot send messages. Local reports help distinguish missing messages, unreadable updates and incomplete saves.
+- Fixed premature barriers and a failure to join Hornet Sentinel mid-throw. Fixed missing Boss bars when enabling them after entering a room.
+- Fixed a Colosseum entrance fault that could prevent Nail attacks. Improved Tram boarding and exits, dream returns, interrupted Shade recovery and spectator restoration across Pantheon transitions.
+- Fixed a mix-up between ground respawns and bench records in some older saves. Recovery uses the player's own records where available. Improved progress recovery during the Absolute Radiance climb.
+- Setup checks the cross-room spectator index more thoroughly. If spectating still fails, repair with the full package from the same channel. If a teammate disappears, save a diagnostic report immediately and another after the timeout.
+- Improved synchronization of White Defender’s thrown projectiles and the smaller balls from his underground attacks.
+
+### GitHub updates
+
+On GitHub rc.30 and rc.35, open Seamless Co-op → Mod updates on the title screen, download the update and choose Quit and install. If your build already shows rc.36, exit the game and use the full installer from the same channel. Use a full package for a new installation or repair. Close the game and back up your co-op profile first.
+
 ## [v0.5.0-rc.35](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.35) · 2026-12-27 · Public beta
 
 Back up each co-op profile and update the whole group. GitHub rc.30 supports updating directly from the title screen.

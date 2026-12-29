@@ -50,6 +50,9 @@ internal static class EntityInitializer {
     private static readonly Type[] ToSkipTypes = {
         typeof(Tk2dPlayAnimation),
         typeof(ActivateAllChildren),
+        // Initialization has no action payload. Only the live action supplies these values.
+        typeof(SetFsmBool),
+        typeof(SetVelocity2d),
         typeof(SetCollider) // TODO: test whether this has effects on other entities during host transfer (this was added for battle gates)
     };
 
@@ -59,7 +62,10 @@ internal static class EntityInitializer {
     internal static void FillStartLookups(PlayMakerFSM fsm) {
         if (IsInitState(fsm.Fsm.StartState)) return;
         var start = fsm.Fsm.GetState(fsm.Fsm.StartState);
-        if (start == null) return;
+        if (start != null) FillLookups(fsm, start);
+    }
+
+    private static void FillLookups(PlayMakerFSM fsm, FsmState start) {
         foreach (var action in start.Actions) {
             if (action == null || !action.Enabled) continue;
             switch (action) {
@@ -74,6 +80,17 @@ internal static class EntityInitializer {
                     break;
             }
         }
+    }
+
+    // A scripted entrance may also be named Init. Corpse Zote Boss, for example,
+    // freezes the game and takes the Knight's controls until Land. Only the real
+    // state transition may start that sequence, never construction or promotion.
+    private static bool TakesHeroControl(FsmState state) {
+        foreach (var action in state.Actions) {
+            if (action is SendMessage { Enabled: true } send && send.gameObject.GameObject?.Name == "Hero" &&
+                send.functionCall.FunctionName == nameof(HeroController.RelinquishControl)) return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -107,6 +124,10 @@ internal static class EntityInitializer {
 
         // Now we can loop over the states in the same order as our "InitStateNames" array
         foreach (var state in statesToInit) {
+            if (TakesHeroControl(state)) {
+                FillLookups(fsm, state);
+                continue;
+            }
             Logger.Debug($"Found initialization state: {state.Name}, executing actions");
 
             // Go over each action and try to execute it by applying empty data to it

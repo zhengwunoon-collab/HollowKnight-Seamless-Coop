@@ -10,6 +10,10 @@ internal class ServerPlayerData : IServerPlayer {
     public ushort Id { get; }
     internal Networking.Packet.Data.GiftBalance Gifts;
     internal bool WarriorRewards { get; set; }
+    internal bool GhostClaims { get; set; }
+    internal byte GhostVisits;
+    internal bool Graves { get; set; }
+    internal bool GravePending;
     internal bool StoryFinale { get; set; }
     internal bool PersonalJournal { get; set; }
     internal bool CooperativeChallenges { get; set; }
@@ -20,6 +24,9 @@ internal class ServerPlayerData : IServerPlayer {
     internal ushort? NpcDeparture;
     internal readonly System.Collections.Generic.HashSet<byte> PaidTolls = new();
     internal bool MatchOffered;
+    internal bool PeerMatchOffered;
+    internal bool RoyalMatchOffered;
+    internal bool MatchExtrasOffered;
     internal string ProductVersion;
     internal string PendingReleaseNotice;
     internal bool RoomViewOffered;
@@ -28,6 +35,9 @@ internal class ServerPlayerData : IServerPlayer {
     internal bool Ready;
     internal MatchProgress MatchOffer;
     internal int LastMatchRequest;
+    internal int AppliedMatchRequest;
+    internal int MatchRoster;
+    internal (ushort Slot, ulong Login)[] MatchSources;
     internal bool FinaleSent { get; set; }
     internal (ChallengeParticipants Origin, uint Visit)? DreamDeparture { get; set; }
     internal uint EssenceSequence { get; set; }

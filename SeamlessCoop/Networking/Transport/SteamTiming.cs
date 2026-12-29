@@ -39,6 +39,8 @@ internal sealed class SteamTiming {
     internal DeliveryCadence Delivery;
     private int _samples, _last = -1, _peak, _delta, _events, _eventPeak, _native, _dispatch;
     private int _frames, _slow, _batch, _messages, _frag;
+    private int _slot = -1, _routed, _stale, _taken, _queued;
+    private int _partial, _badFrame, _badPacket, _accepted, _older;
     private long _total, _frame, _frameTotal;
     internal static long Now => Stopwatch.GetTimestamp();
     internal (string Route, int Ping, long QueueMs)? Link { get; set; }
@@ -78,8 +80,42 @@ internal sealed class SteamTiming {
         }
     }
 
-    internal void Dispatch(long start) {
-        lock (this) _dispatch = System.Math.Max(_dispatch, Ms(Now - start));
+    // The Unity pump owns routing. A lobby can have several remote peers, so
+    // only label a window with a temporary slot if it carried just that stream.
+    internal void Routed(int slot = -1) {
+        _slot = _routed == 0 || _slot == slot ? slot : -2;
+        _routed++;
+    }
+
+    internal void StaleStream() => _stale++;
+
+    internal void Dispatch(long start, int queued = 0) {
+        lock (this) {
+            _dispatch = System.Math.Max(_dispatch, Ms(Now - start));
+            if (queued == 0) return; // Client main-thread dispatch, not the server's receive queue.
+            _taken++;
+            _queued = System.Math.Max(_queued, queued);
+        }
+    }
+
+    internal void NoFrame(bool partial) {
+        lock (this) {
+            if (partial) _partial++;
+            else _badFrame++;
+        }
+    }
+
+    internal void BadPacket() {
+        lock (this) _badPacket++;
+    }
+
+    // A valid update resets the heartbeat even when its ACK is stale or the
+    // sequence number did not advance. Count that separately from RTT samples.
+    internal void Accepted(bool advanced) {
+        lock (this) {
+            _accepted++;
+            if (!advanced) _older++;
+        }
     }
 
     internal void Frame() {
@@ -107,9 +143,13 @@ internal sealed class SteamTiming {
             var sample = $"app n={_samples} avg={Mean(_total, _samples)} max={_peak} " +
                 $"jitter={Mean(_delta, _samples - 1)} events={_events} eventAck={_eventPeak} " +
                 $"dispatch={_dispatch} native={_native} batch={_batch} rx={_messages} full={_frag} " +
-                $"frames={_frames} frame={Mean(Ms(_frameTotal), _frames)} slow={_slow}";
+                $"frames={_frames} frame={Mean(Ms(_frameTotal), _frames)} slow={_slow} " +
+                $"slot={_slot} routed={_routed} stale={_stale} taken={_taken} queued={_queued} " +
+                $"partial={_partial} badFrame={_badFrame} badPacket={_badPacket} ok={_accepted} older={_older}";
             _samples = _peak = _delta = _events = _eventPeak = _native = _dispatch = 0;
             _frames = _slow = _batch = _messages = _frag = 0;
+            _slot = -1;
+            _routed = _stale = _taken = _queued = _partial = _badFrame = _badPacket = _accepted = _older = 0;
             _total = _frameTotal = 0;
             _last = -1;
             return sample;

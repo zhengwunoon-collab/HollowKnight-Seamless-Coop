@@ -42,6 +42,16 @@ public delegate void GenericServerPacketHandler<in TPacketData>(ushort id, TPack
 /// Manages packets that are received by the given NetClient.
 /// </summary>
 internal class PacketManager {
+    // Shared with NetClient. A queued reply or update belongs to the connection
+    // that decoded it even if cancellation and a new login occur in one frame.
+    internal volatile int ClientGeneration;
+    internal int? LastClientDispatch { get; private set; }
+
+    internal int BeginClientSession() {
+        LastClientDispatch = null;
+        return ++ClientGeneration;
+    }
+
     /// <summary>
     /// Handlers that deal with update packet data from the server intended for the client.
     /// </summary>
@@ -56,6 +66,7 @@ internal class PacketManager {
     /// Handlers that deal with update packet data from the client intended for the server.
     /// </summary>
     private readonly Dictionary<ServerUpdatePacketId, ServerPacketHandler> _serverUpdatePacketHandlers;
+    internal object ServerSaveLock;
     
     /// <summary>
     /// Handlers that deal with connection packet data from the client intended for the server.
@@ -127,18 +138,20 @@ internal class PacketManager {
     /// <param name="packetData">The packet data instance.</param>
     /// <param name="timing">Optional remote Steam dispatch sampler.</param>
     private void ExecuteClientUpdatePacketHandler(ClientUpdatePacketId packetId, IPacketData packetData, Transport.SteamTiming timing) {
-        if (!_clientUpdatePacketHandlers.TryGetValue(packetId, out var handler)) {
-            Logger.Error($"There is no client update packet handler registered for ID: {packetId}");
-            return;
-        }
-
         // Invoke the packet handler for this ID on the Unity main thread
         if (timing?.MergePosition(packetData) == true) return;
         var start = timing == null ? 0 : Transport.SteamTiming.Now;
+        var generation = ClientGeneration;
         ThreadUtil.RunActionOnMainThread(() => {
+            if (generation != ClientGeneration) return;
+            if (!_clientUpdatePacketHandlers.TryGetValue(packetId, out var handler)) {
+                Logger.Error($"There is no client update packet handler registered for ID: {packetId}");
+                return;
+            }
             try {
                 timing?.Dispatch(start);
                 handler.Invoke(packetData);
+                if (generation == ClientGeneration) LastClientDispatch = Environment.TickCount;
             } catch (Exception e) {
                 Logger.Error($"Exception occured while executing client packet handler for packet ID {packetId}:\n{e}");
             }
@@ -229,7 +242,9 @@ internal class PacketManager {
         }
 
         // Invoke the packet handler for this ID on the Unity main thread
+        var generation = ClientGeneration;
         ThreadUtil.RunActionOnMainThread(() => {
+            if (generation != ClientGeneration) return;
             try {
                 handler.Invoke(packetData);
             } catch (Exception e) {
@@ -299,7 +314,8 @@ internal class PacketManager {
         // Execute corresponding packet handlers
         UnpackPacketDataDict(
             packet.GetPacketData(),
-            (packetId, packetData) => ExecuteServerUpdatePacketHandler(id, packetId, packetData)
+            (packetId, packetData) => ExecuteServerUpdatePacketHandler(id, packetId, packetData),
+            ServerSaveLock
         );
 
         // Execute corresponding packet handler for addon packet data of each addon in the packet
@@ -528,7 +544,9 @@ internal class PacketManager {
             return;
         }
         // Invoke the packet handler on the Unity main thread
+        var generation = ClientGeneration;
         ThreadUtil.RunActionOnMainThread(() => {
+            if (generation != ClientGeneration) return;
             try {
                 handler.Invoke(packetData);
             } catch (Exception e) {
@@ -618,7 +636,9 @@ internal class PacketManager {
         }
 
         // Invoke the packet handler on the Unity main thread
+        var generation = ClientGeneration;
         ThreadUtil.RunActionOnMainThread(() => {
+            if (generation != ClientGeneration) return;
             try {
                 handler.Invoke(packetData);
             } catch (Exception e) {
@@ -860,20 +880,28 @@ internal class PacketManager {
     /// </summary>
     /// <param name="packetDataDict">The dictionary mapping packet IDs to packet data instances.</param>
     /// <param name="handler">The handler to execute for each packet data instance.</param>
+    /// <param name="saveLock">Host snapshot gate, only for incoming save collections.</param>
     /// <typeparam name="T">The type of the packet ID.</typeparam>
     private void UnpackPacketDataDict<T>(
         Dictionary<T, IPacketData> packetDataDict,
-        Action<T, IPacketData> handler
+        Action<T, IPacketData> handler,
+        object saveLock = null
     ) {
+        void Dispatch(T id, RawPacketDataCollection collection) {
+            foreach (var item in collection.DataInstances) handler(id, item);
+        }
+
         foreach (var idPacketDataPair in packetDataDict) {
             var packetId = idPacketDataPair.Key;
             var packetData = idPacketDataPair.Value;
 
             // Check if this is a collection and if so, execute the handler for each instance in it
-            if (packetData is RawPacketDataCollection rawPacketDataCollection) {
-                foreach (var dataInstance in rawPacketDataCollection.DataInstances) {
-                    handler.Invoke(packetId, dataInstance);
-                }
+            if (saveLock != null && packetData is PacketDataCollection<SaveUpdate> { DataInstances.Count: > 1 } saves) {
+                // A concurrent campaign snapshot must see all or none of a
+                // checkpoint. No room lock around unrelated packets or addons.
+                lock (saveLock) Dispatch(packetId, saves);
+            } else if (packetData is RawPacketDataCollection collection) {
+                Dispatch(packetId, collection);
             } else {
                 handler.Invoke(packetId, packetData);
             }

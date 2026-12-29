@@ -4,6 +4,7 @@ namespace Hkmp.Networking.Packet.Data;
 /// Packet data from server to client that another player has disconnected.
 /// </summary>
 internal class ClientPlayerDisconnect : GenericClientData {
+    internal long SourceFrame;
     /// <summary>
     /// The username of the player that disconnected.
     /// </summary>

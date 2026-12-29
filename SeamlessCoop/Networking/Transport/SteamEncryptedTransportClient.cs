@@ -8,6 +8,7 @@ internal sealed class SteamEncryptedTransportClient : IReliableTransportClient {
     private readonly ISteamPlatform _platform;
     private readonly ulong _lobby;
     internal readonly Guid Connection;
+    internal SteamWriter Writer { get; }
     internal volatile bool Active = true;
     internal volatile bool Overflow;
     internal int Queued;
@@ -26,6 +27,7 @@ internal sealed class SteamEncryptedTransportClient : IReliableTransportClient {
         _lobby = platform.Lobby;
         SteamId = steamId;
         Connection = connection;
+        if (steamId != platform.LocalId) Writer = new SteamWriter(platform, steamId);
     }
 
     public void Send(byte[] buffer, int offset, int length) => SendInternal(buffer, offset, length, false);
@@ -37,7 +39,7 @@ internal sealed class SteamEncryptedTransportClient : IReliableTransportClient {
             SteamLoopbackChannel.GetOrCreate().SendToClient(buffer, offset, length);
             return;
         }
-        SteamFrame.Send(_platform, SteamId, _lobby, Connection, buffer, offset, length, reliable);
+        Writer.Send(SteamFrame.Encode(_lobby, Connection, buffer, offset, length), reliable);
     }
 
     internal void RaiseDataReceived(byte[] data, int length) {

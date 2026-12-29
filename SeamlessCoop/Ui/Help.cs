@@ -41,6 +41,7 @@ internal sealed class Help {
         };
         if (sample.Connected) {
             var udp = net.UpdateManager;
+            udp.TracePlay("report");
             // The hosting client's own acknowledgements and silence cover loopback.
             sample.Gap = sample.Steam && steam.Hosting ? -1 : udp.SilenceMs;
             if (!sample.Steam) {

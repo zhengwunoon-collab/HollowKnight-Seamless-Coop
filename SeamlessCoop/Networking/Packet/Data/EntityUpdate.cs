@@ -215,6 +215,24 @@ internal class EntityUpdate : BaseEntityUpdate {
         /// </summary>
         public bool IsEmpty => !x && !y && !z;
 
+        // v25 has only four masks: X, Y, XY and XYZ. A change involving Z
+        // must include the current X and Y, even when those axes did not move.
+        internal static ScaleData Delta((float x, float y, float z) before, (float x, float y, float z) now) {
+            var depth = now.z != before.z;
+            return new ScaleData {
+                origin = true,
+                x = depth || now.x != before.x,
+                y = depth || now.y != before.y,
+                z = depth,
+                xScale = now.x, yScale = now.y, zScale = now.z,
+                xFlipped = !depth && now.x != before.x && System.Math.Abs(now.x + before.x) < .0001f,
+                yFlipped = !depth && now.y != before.y && System.Math.Abs(now.y + before.y) < .0001f
+            };
+        }
+
+        internal bool CanSend => !IsEmpty && (!z || x && y) &&
+            (!x || float.IsFinite(xScale)) && (!y || float.IsFinite(yScale)) && (!z || float.IsFinite(zScale));
+
         /// <inheritdoc cref="IPacketData.WriteData" />
         public void WriteData(IPacket packet) {
             // Logger.Debug($"ScaleData.WriteData x: {x}, y: {y}, z: {z}, xFlipped: {xFlipped}, yFlipped: {yFlipped}, zFlipped: {zFlipped}, xScale: {xScale}, yScale: {yScale}, zScale: {zScale}");
@@ -352,38 +370,26 @@ internal class EntityUpdate : BaseEntityUpdate {
         /// </summary>
         /// <param name="data">Another instance of ScaleData.</param>
         public void Merge(ScaleData data) {
-            x |= data.x;
-            y |= data.y;
-            z |= data.z;
+            // A flip encodes a target sign, not a magnitude. A later flip
+            // cannot replace an earlier absolute size in this packet or history.
+            (bool flipped, bool positive, float value) Axis(bool known, float prior, bool flip, bool sign, float value) {
+                if (!flip) return (false, false, value);
+                var positive = data.origin ? value > 0 : sign;
+                if (!known) return (true, positive, value);
+                return (false, false, positive ? System.Math.Abs(prior) : -System.Math.Abs(prior));
+            }
 
             if (data.x) {
-                xFlipped = data.xFlipped;
-
-                if (data.xFlipped) {
-                    xPos = data.xPos;
-                } else {
-                    xScale = data.xScale;
-                }
+                (xFlipped, xPos, xScale) = Axis(x && !xFlipped, xScale, data.xFlipped, data.xPos, data.xScale);
+                x = true;
             }
-            
             if (data.y) {
-                yFlipped = data.yFlipped;
-
-                if (data.yFlipped) {
-                    yPos = data.yPos;
-                } else {
-                    yScale = data.yScale;
-                }
+                (yFlipped, yPos, yScale) = Axis(y && !yFlipped, yScale, data.yFlipped, data.yPos, data.yScale);
+                y = true;
             }
-            
             if (data.z) {
-                zFlipped = data.zFlipped;
-
-                if (data.zFlipped) {
-                    zPos = data.zPos;
-                } else {
-                    zScale = data.zScale;
-                }
+                (zFlipped, zPos, zScale) = Axis(z && !zFlipped, zScale, data.zFlipped, data.zPos, data.zScale);
+                z = true;
             }
         }
 
@@ -708,6 +714,26 @@ internal class EntityHostFsmData {
         Strings = new Dictionary<byte, string>();
         Vec2s = new Dictionary<byte, Vector2>();
         Vec3s = new Dictionary<byte, Vector3>();
+    }
+
+    // Validate one authority sample as a unit, including its native clock.
+    // A bad value must not enter the accumulated delta or its retransmissions.
+    internal bool CanSend() {
+        if (Waits.Length > ushort.MaxValue || Floats.Count > byte.MaxValue || Ints.Count > byte.MaxValue ||
+            Bools.Count > byte.MaxValue || Strings.Count > byte.MaxValue || Vec2s.Count > byte.MaxValue ||
+            Vec3s.Count > byte.MaxValue) return false;
+        foreach (var wait in Waits)
+            if (!float.IsFinite(wait.Duration) || !float.IsFinite(wait.Elapsed)) return false;
+        foreach (var p in Floats)
+            if (!float.IsFinite(p.Value)) return false;
+        foreach (var p in Vec2s)
+            if (p.Value == null || !p.Value.IsFinite) return false;
+        foreach (var p in Vec3s)
+            if (p.Value == null || !float.IsFinite(p.Value.X) || !float.IsFinite(p.Value.Y) ||
+                !float.IsFinite(p.Value.Z)) return false;
+        foreach (var p in Strings)
+            if (p.Value == null || System.Text.Encoding.UTF8.GetByteCount(p.Value) > ushort.MaxValue) return false;
+        return true;
     }
 
     /// <summary>

@@ -121,13 +121,21 @@ internal sealed partial class BossSpectator {
     internal bool WaitingForReturn(string scene) => _return != null &&
         (_return.Kind == ReturnKind.Personal || _return.Scene == scene);
 
+    private EncounterReturn TakeReturn(string scene, EncounterProgress progress) {
+        // A fallen Godhome return requires the active roster's encounter.
+        // An overtaken or expired visit carries none. Keep the login until
+        // its scoped Resume (possibly NextLife) or Closed reply arrives.
+        if (!WaitingForReturn(scene) || _return.Kind == ReturnKind.GodhomeFallen && progress == null) return null;
+        var state = _return;
+        _return = null;
+        return state;
+    }
+
     // Only the first baseline may restore the character. A handover must not
     // replay health, Soul, the death notification, or native Shade generation.
     internal void Resume(string scene, EncounterProgress progress) {
         var hero = HeroController.instance;
-        if (!hero || !WaitingForReturn(scene)) return;
-        var state = _return;
-        _return = null;
+        if (!hero || TakeReturn(scene, progress) is not { } state) return;
         var pd = PlayerData.instance;
         var vitals = state.Vitals;
         // An active challenge can leave the foyer before the fade completes.

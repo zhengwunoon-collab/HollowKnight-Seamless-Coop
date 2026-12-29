@@ -65,6 +65,27 @@ internal sealed partial class BossSpectator {
         if (!additive) _rematch = new ArenaRetry(new[] { body.transform });
     }
 
+    // A terminal world receipt may arrive after Init has already read false.
+    // Replay only the waiting controller's native saved branch. Admitted
+    // fighters and active death sequences keep their normal victory path.
+    internal bool RestoreWaitingBattle(PersistentItemKey key) {
+        if (_client.UpdateManager.Admitted ||
+            key.SceneName != UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ||
+            key != SaveDataMapping.BattleKey(key.SceneName)) return false;
+        var controller = key.SceneName switch {
+            BossRoster.GuardianRoom or BossRoster.EnragedRoom => _guardianBattle,
+            BossRoster.MawlekRoom or BossRoster.GruzRoom => _starter,
+            _ => null
+        };
+        if (!controller || controller.ActiveStateName != "Detect" ||
+            SaveChanges.FindActivatedState(controller) is not { } saved) return false;
+        controller.FsmVariables.GetFsmBool("Activated").Value = true;
+        controller.SetState(saved);
+        _finished = true;
+        Bars.Clear();
+        return true;
+    }
+
     private void LocateNativeActor(GameObject actor) {
         _combat = actor.LocateMyFSM(_singleRoom switch {
             BossRoster.ChargerRoom => "Mossy Control",

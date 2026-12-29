@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Hkmp.Networking.Packet.Data;
 
 namespace Hkmp.Networking.Packet.Update;
@@ -6,6 +7,28 @@ namespace Hkmp.Networking.Packet.Update;
 /// Specialization of the update packet for server to client communication.
 /// </summary>
 internal class ClientUpdatePacket : UpdatePacket<ClientUpdatePacketId> {
+    // Keep the original ordering across retransmissions before GetPacketData
+    // merges collections. These stamps are local only, including at wrap.
+    internal void StampRoster(long through) {
+        Stamp(NormalPacketData, through + unchecked((short) (Sequence - through)));
+        foreach (var prior in ResendPacketData)
+            Stamp(prior.Value, through + unchecked((short) (prior.Key - through)));
+    }
+
+    private static void Stamp(Dictionary<ClientUpdatePacketId, IPacketData> data, long frame) {
+        if (data.TryGetValue(ClientUpdatePacketId.RoomBootstrap, out var snapshots))
+            foreach (RoomBootstrap snapshot in ((RawPacketDataCollection) snapshots).DataInstances) {
+                snapshot.SourceFrame = frame;
+                foreach (RoomPlayerEnter player in snapshot.PlayerEnterSceneList) player.SourceFrame = frame;
+            }
+        if (data.TryGetValue(ClientUpdatePacketId.RoomPlayerEnter, out var arrivals))
+            foreach (RoomPlayerEnter player in ((RawPacketDataCollection) arrivals).DataInstances) player.SourceFrame = frame;
+        if (data.TryGetValue(ClientUpdatePacketId.PlayerLeaveScene, out var departures))
+            foreach (ClientPlayerLeaveScene player in ((RawPacketDataCollection) departures).DataInstances) player.SourceFrame = frame;
+        if (data.TryGetValue(ClientUpdatePacketId.PlayerDisconnect, out var disconnects))
+            foreach (ClientPlayerDisconnect player in ((RawPacketDataCollection) disconnects).DataInstances) player.SourceFrame = frame;
+    }
+
     /// <inheritdoc />
     protected override IPacketData InstantiatePacketDataFromId(ClientUpdatePacketId packetId) {
         switch (packetId) {

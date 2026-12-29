@@ -21,21 +21,17 @@ internal abstract partial class ServerManager {
         RecordAudience(BossRoster.Tent, roster, index);
     }
 
-    // Use the same membership boundary as the free Nail Arts. A new arrival
-    // is never inferred from an already advanced charm level.
-    private void GiveGrimmchild() {
+    private bool GiveTroupeCharm(string member, bool melody = false) {
         var fields = SaveDataMapping.Instance.PlayerDataIndices;
-        foreach (var member in CampaignMemberKeys()) {
-            if (!ServerSaveData.PlayerSaveData.TryGetValue(member, out var data))
-                ServerSaveData.PlayerSaveData[member] = data = new Dictionary<ushort, byte[]>();
-            if (ServerSaveData.IsSet(data, fields[GrimmchildGift.GotCharm])) continue;
-            foreach (var key in new[] { GrimmchildGift.GotCharm, "hasCharm", "newCharm_40" }) {
-                data[fields[key]] = [1];
-            }
-            foreach (var peer in _playerData.Values.Where(p => p.AuthKey == member)) {
-                _netServer.GetUpdateManagerForClient(peer.Id)?.SetSaveUpdate(fields[GrimmchildGift.GotCharm], [1]);
-            }
-        }
+        var data = CampaignMember(member);
+        if (ServerSaveData.IsSet(data, fields[GrimmchildGift.GotCharm])) return false;
+        data[fields[GrimmchildGift.GotCharm]] = [1];
+        data[fields["hasCharm"]] = [1];
+        data[fields[melody ? GrimmchildGift.Nymm : "newCharm_40"]] = [1];
+        foreach (var peer in _playerData.Values.Where(p => p.AuthKey == member))
+            _netServer.GetUpdateManagerForClient(peer.Id)?.SetSaveUpdate(fields[GrimmchildGift.GotCharm], [1]);
+        if (OwnsLocalSaveCampaign) MemberSaveDue = true;
+        return true;
     }
 
     private void CommitTroupeOutcome(bool banishment) {
@@ -71,8 +67,8 @@ internal abstract partial class ServerManager {
     private bool HandleTroupe(ServerPlayerData writer, string key, byte[] value) {
         if (key is not (GrimmchildGift.Flames or "flamesCollected" or "gotBrummsFlame" or "metGrimm" or
             "grimmChildLevel" or "defeatedNightmareGrimm" or "troupeInTown" or "destroyedNightmareLantern" or
-            GrimmchildGift.GotCharm or "nightmareLanternLit" or "nightmareLanternAppeared" or "brummBrokeBrazier" or
-            "nymmInTown"))
+            GrimmchildGift.GotCharm or GrimmchildGift.Nymm or "nightmareLanternLit" or
+            "nightmareLanternAppeared" or "brummBrokeBrazier" or "nymmInTown"))
             return false;
         var fields = SaveDataMapping.Instance.PlayerDataIndices;
         var world = ServerSaveData.GlobalSaveData;
@@ -81,9 +77,15 @@ internal abstract partial class ServerManager {
         var banished = Has("destroyedNightmareLantern");
         var ritual = Has("defeatedNightmareGrimm");
         var level = world.TryGetValue(fields["grimmChildLevel"], out var saved) ? BitConverter.ToInt32(saved, 0) : 1;
+        // Nymm's one-shot dialogue cannot be consumed before the personal receipt.
+        if (key == GrimmchildGift.Nymm) return true;
         if (key == GrimmchildGift.GotCharm) {
-            if (banished) return value is [1] ? writer.CurrentScene != "Town" : true;
-            return Has("metGrimm") && value is not [1];
+            if (value is not [1]) return true;
+            var eligible = banished ? writer.CurrentScene == "Town" :
+                writer.CurrentScene == BossRoster.Tent &&
+                GrimmchildGift.StageOpen(Has("metGrimm"), Has("troupeInTown"), level, ritual, banished);
+            if (eligible && GiveTroupeCharm(writer.AuthKey, banished)) OnWorldChanged();
+            return true;
         }
         if (key == "destroyedNightmareLantern") {
             if (!ritual && value is [1] && Visited("Cliffs_06")) CommitTroupeOutcome(true);
@@ -99,7 +101,7 @@ internal abstract partial class ServerManager {
                 return true;
             case "metGrimm":
                 if (value is [1] && Visited(BossRoster.Tent) && TryCommitWorldFlag(fields[key])) {
-                    GiveGrimmchild();
+                    foreach (var member in CampaignMemberKeys()) GiveTroupeCharm(member);
                     PublishWorldFlag(fields[key]);
                 }
                 return true;

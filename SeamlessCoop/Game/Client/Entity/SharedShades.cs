@@ -40,6 +40,7 @@ internal sealed class SharedShades {
     private uint _pendingGeneration;
     private int _wallet;
     private Coroutine _recovery;
+    private GameObject _pendingActor;
     private PlayMakerFSM _summoner;
     internal FixedLoot Loot { get; } = new();
     internal NailPurchase Purchase { get; } = new();
@@ -77,11 +78,17 @@ internal sealed class SharedShades {
         On.HutongGames.PlayMaker.Actions.SetPlayerDataString.OnEnter -= OnShadeScene;
         On.HutongGames.PlayMaker.Actions.CreateObject.OnEnter -= DeathEffect;
         MonoBehaviourUtil.Instance.OnUpdateEvent -= Update;
-        if (_recovery != null) MonoBehaviourUtil.Instance.StopCoroutine(_recovery);
-        _recovery = null;
+        StopRecovery();
         _summoner = null;
-        _pendingGeneration = 0;
         _ready = _birthDue = false;
+    }
+
+    private void StopRecovery() {
+        if (_recovery != null) MonoBehaviourUtil.Instance.StopCoroutine(_recovery);
+        if (_pendingActor) Object.Destroy(_pendingActor);
+        _pendingActor = null;
+        _recovery = null;
+        _pendingGeneration = 0;
     }
 
     // Start immediately unparents its private Shade. Limit the native scene-marker
@@ -193,6 +200,7 @@ internal sealed class SharedShades {
         }
         Materialize(roster);
         if (roster.Pending && roster.OwnerGeneration == _generation && _pendingGeneration != _generation) {
+            StopRecovery();
             _pendingGeneration = _generation;
             _recovery = MonoBehaviourUtil.Instance.StartCoroutine(Recover(_generation));
         }
@@ -355,24 +363,40 @@ internal sealed class SharedShades {
         // before the death sequence reapplies the Soul limit. Wait for the owner.
         // A teammate can defeat the old Shade while Yes/No is open. Regain
         // Control precedes the state that can hear HOLLOW SHADE KILLED.
-        while (generation == _generation && (!SaveManager.CanSettleReward() || !global::GameManager.instance.sm ||
-            !global::GameManager.instance.sm.hollowShadeObject ||
-            !HeroController.instance.acceptingInput || _summoner && _summoner.isActiveAndEnabled &&
-            _summoner.ActiveStateName is not ("Retreated" or "Idle"))) yield return null;
         var pd = PlayerData.instance;
-        if (pd.soulLimited && generation == _generation) {
+        uint attemptedVisit = 0;
+        while (generation == _generation) {
+            var visit = _net.UpdateManager.Room.Visit;
+            if (!_ready || !_net.IsConnected || (visit == attemptedVisit && pd.soulLimited) || !SaveManager.CanSettleReward() ||
+                !global::GameManager.instance.sm || !global::GameManager.instance.sm.hollowShadeObject ||
+                !HeroController.instance.acceptingInput || _summoner && _summoner.isActiveAndEnabled &&
+                _summoner.ActiveStateName is not ("Retreated" or "Idle")) {
+                yield return null;
+                continue;
+            }
+            if (!pd.soulLimited) break;
+            attemptedVisit = visit;
             var prefab = global::GameManager.instance.sm.hollowShadeObject;
             var pos = HeroController.instance.transform.position;
             var shade = Object.Instantiate(prefab, new Vector3(pos.x, pos.y + 1.5f, prefab.transform.position.z), Quaternion.identity);
             foreach (var damage in shade.GetComponentsInChildren<DamageHero>(true)) Object.DestroyImmediate(damage);
             foreach (var collider in shade.GetComponentsInChildren<Collider2D>(true)) collider.enabled = false;
+            _pendingActor = shade;
             yield return null;
-            if (shade) {
-                if (generation == _generation) shade.GetComponent<HealthManager>().Die(null, AttackTypes.Nail, true);
-                else Object.Destroy(shade);
+            _pendingActor = null;
+            // An unload can remove the temporary actor before native payout.
+            // Retry only on another visit. Once Die runs, never replay it.
+            if (!shade) continue;
+            if (generation != _generation || !_ready || !_net.IsConnected || _net.UpdateManager.Room.Visit != visit ||
+                !SaveManager.CanSettleReward() || !pd.soulLimited) {
+                Object.Destroy(shade);
+                continue;
             }
-            while (generation == _generation && (pd.soulLimited || pd.geoPool != 0 || pd.shadeScene != "None")) yield return null;
+            shade.GetComponent<HealthManager>().Die(null, AttackTypes.Nail, true);
+            break;
         }
+        while (generation == _generation && (!_ready || pd.soulLimited || pd.geoPool != 0 || pd.shadeScene != "None"))
+            yield return null;
         if (generation == _generation && _net.IsConnected) Send(ShadeChangeKind.Recovered);
         if (_pendingGeneration == generation) {
             _pendingGeneration = 0;

@@ -19,6 +19,8 @@ public class Vector2 {
     /// </summary>
     public float Y { get; set; }
 
+    internal bool IsFinite => float.IsFinite(X) && float.IsFinite(Y);
+
     /// <summary>
     /// Construct a vector with the given X and Y values.
     /// </summary>

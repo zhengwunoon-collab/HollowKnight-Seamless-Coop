@@ -26,6 +26,7 @@ internal sealed partial class BossSpectator {
         _ => null
     };
 
+    internal Save.PartyActions Party { private get; init; }
     private bool _awardSent, _liveVictory;
 
     private bool CanAward(RoomStamp room, ushort peer, bool native) =>
@@ -70,6 +71,10 @@ internal sealed partial class BossSpectator {
     // The simulator may run the native award before the server commits. The
     // replica can miss the whole corpse or just its CallMethodProper action.
     internal void AwardAchievement(On.GameManager.orig_AwardAchievement orig, global::GameManager game, string key) {
+        // CheckMapAchievement runs on save load as well as a native purchase.
+        if (key == "MAP" && _client.IsConnected && Party?.Match?.MatchedMap == true) return;
+        if (key is "CHARMED" or "ENCHANTED" && _client.IsConnected && Party?.Match is { } match &&
+            Server.MatchProgress.SuppressCharm(match.CharmGuard, game.playerData.charmsOwned, key)) return;
         if (_checkingSave) {
             if (!CanReplay(key)) return;
         } else if (key != null && key == CurrentAchievement()) {

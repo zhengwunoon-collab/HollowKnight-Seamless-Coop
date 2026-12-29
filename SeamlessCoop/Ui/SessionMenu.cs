@@ -16,7 +16,7 @@ using static Hkmp.Ui.UiManager;
 
 namespace Hkmp.Ui;
 
-internal sealed class SessionMenu : GameStyledMenu {
+internal sealed partial class SessionMenu : GameStyledMenu {
     private static SessionMenu Instance;
     private static PartyActions _actions;
     internal static ServerManager Host;
@@ -69,7 +69,7 @@ internal sealed class SessionMenu : GameStyledMenu {
     private readonly GameObject[] _partnerRows = new GameObject[MaxPartnerRows];
     private readonly ClientPlayerData[] _partners = new ClientPlayerData[MaxPartnerRows];
     private Text _ownGeo, _partnersMessage, _recipient, _wallet, _error, _question;
-    private MenuButton _matchButton, _matchConfirm;
+    private MenuButton _matchButton, _matchConfirm, _matchMaps, _matchTram;
     private Text _matchStatus;
     private int _geoIndex, _amount;
     private ClientPlayerData _selected;
@@ -80,37 +80,50 @@ internal sealed class SessionMenu : GameStyledMenu {
     private static bool _hooked;
     private static readonly List<(RectTransform Rect, Vector2 Position)> OriginalLayout = new();
 
-    internal static void UpdateInstalled(PartyActions actions) {
-        // PartyActions calls this from the real hero's update, including while
-        // this screen is hidden. Never take focus from another open menu.
-        if (actions != null && actions == _actions && Instance && _pauseButton)
-            Instance.TryOpenInvitation();
-        if (_actions == actions && (actions == null || _pauseButton)) return;
-        _actions = actions;
-        if (actions == null && Instance) {
-            Instance._replyMatch = 0;
-            Instance._selected = null;
-            Instance.ClearHostPage();
-        }
-        var inSession = actions != null;
-        if (!inSession && !_pauseButton) return;
-        var ui = UIManager.instance;
-        if (ui == null || ui.pauseMenuScreen == null || ui.extrasMenuScreen == null) {
-            return;
+    private static MenuScreen _pauseRoot;
+
+    // A ready hero and the native pause screen have independent lifetimes.
+    // Publish the actions only after the current button and screen are usable.
+    internal static bool UpdateInstalled(PartyActions actions) {
+        if (actions == null) {
+            if (_actions != null && Instance) {
+                Instance._replyMatch = 0;
+                Instance._selected = null;
+                Instance.ClearHostPage();
+            }
+            _actions = null;
+            if (_pauseButton && _pauseButton.gameObject.activeSelf) SetButtonVisible(false);
+            return false;
         }
 
-        if (_pauseButton == null) {
+        var ui = UIManager.instance;
+        if (!ui || !ui.pauseMenuScreen || !ui.extrasMenuScreen) return false;
+        if (_pauseRoot != ui.pauseMenuScreen || !_pauseButton || !Instance) {
             try {
-                Build(ui);
+                if (_pauseRoot != ui.pauseMenuScreen || !_pauseButton) {
+                    if (_pauseButton) {
+                        SetButtonVisible(false);
+                        Destroy(_pauseButton.gameObject);
+                    }
+                    RestoreLayout();
+                    Build(ui);
+                }
+                if (!Instance) {
+                    var screen = CreateScreen<SessionMenu>(ui, "MultiplayerSessionScreen", Label("partners"));
+                    screen.BuildPartnersPage();
+                    MenuLanguage.Bind(screen.gameObject, screen.RefreshTitle);
+                    Instance = screen;
+                }
             } catch (Exception e) {
                 Logging.Logger.Error(e.ToString());
-                return;
+                return false;
             }
         }
 
-        if (_pauseButton.gameObject.activeSelf != inSession) {
-            SetButtonVisible(inSession);
-        }
+        if (!_pauseButton.gameObject.activeSelf) SetButtonVisible(true);
+        if (_actions == actions) Instance.TryOpenInvitation();
+        _actions = actions;
+        return true;
     }
 
     private static void Build(UIManager ui) {
@@ -127,7 +140,7 @@ internal sealed class SessionMenu : GameStyledMenu {
             };
         }
 
-        var pause = ui.pauseMenuScreen;
+        var pause = _pauseRoot = ui.pauseMenuScreen;
         var options = pause.GetComponentsInChildren<PauseMenuButton>(true).First(b => b.name == "OptionsButton");
         var buttonObject = Instantiate(options.gameObject, options.transform.parent);
         buttonObject.name = ButtonName;
@@ -151,21 +164,21 @@ internal sealed class SessionMenu : GameStyledMenu {
         }
 
         buttonObject.SetActive(false);
-        Instance = CreateScreen<SessionMenu>(ui, "MultiplayerSessionScreen", Label("partners"));
-        Instance.BuildPartnersPage();
-        MenuLanguage.Bind(Instance.gameObject, Instance.RefreshTitle);
         MenuLanguage.Bind(buttonObject);
+    }
 
+    private static void RestoreLayout() {
+        foreach (var (rect, position) in OriginalLayout) {
+            if (rect) rect.anchoredPosition = position;
+        }
     }
 
     private static void SetButtonVisible(bool visible) {
-        foreach (var (rect, position) in OriginalLayout) {
-            rect.anchoredPosition = position;
-        }
-
+        RestoreLayout();
         _pauseButton.gameObject.SetActive(visible);
         if (visible) {
             foreach (var (rect, position) in OriginalLayout) {
+                if (!rect) continue;
                 switch (rect.name) {
                     case "ContinueButton":
                     case "OptionsButton":
@@ -183,20 +196,17 @@ internal sealed class SessionMenu : GameStyledMenu {
             ((RectTransform) _pauseButton.transform).anchoredPosition = options.Position - new Vector2(0f, 55f);
         }
 
-        var list = UIManager.instance.pauseMenuScreen.GetComponent<MenuButtonList>();
+        var list = _pauseRoot ? _pauseRoot.GetComponent<MenuButtonList>() : null;
         if (list != null) {
-            if (visible) {
-                list.AddSelectable(_pauseButton, 2);
-            } else {
-                var selectables = UIManager.instance.pauseMenuScreen.GetComponentsInChildren<PauseMenuButton>(true)
-                    .Where(b => b != _pauseButton && b.gameObject.activeSelf).Cast<Selectable>().ToList();
-                list.ClearSelectables();
-                foreach (var selectable in selectables) {
-                    list.AddSelectable(selectable);
-                }
+            // Unity can deactivate the button without removing its navigation entry.
+            list.ClearSelectables();
+            foreach (var item in _pauseRoot.GetComponentsInChildren<PauseMenuButton>(true)) {
+                if (item.gameObject.activeSelf) list.AddSelectable(item);
             }
-
-            list.RecalculateNavigation();
+            // RecalculateNavigation also starts the selection coroutine. The
+            // hidden pause screen selects on OnEnable, once it can run that coroutine.
+            if (list.isActiveAndEnabled) list.RecalculateNavigation();
+            else list.SetupActive();
         }
     }
 
@@ -248,7 +258,6 @@ internal sealed class SessionMenu : GameStyledMenu {
         }
         AddDivider(page);
         var controls = AddRow(page, "Session", 84);
-        _matchButton = AddButton(controls, Label("matchPreview"), MatchLevel, 30, 510);
         _invite = AddButton(controls, Label("steamInvite"), () => {
             if (Steam?.CanInvite == true) Steam.Invite();
             else _inviteWarning = Time.unscaledTime + 6;
@@ -256,7 +265,13 @@ internal sealed class SessionMenu : GameStyledMenu {
         _codeButton = AddButton(controls, Label("gameCode"), ShowCode, 30, 375);
         _statusButton = AddButton(controls, Label("roomPage"), ShowStatus, 30, 415);
         _combatButton = AddButton(controls, string.Empty, CombatAction, 30, 380);
-        _partnersMessage = AddText(page, string.Empty, 32);
+        // A host can have all four actions above at once. Keep matching
+        // out of that row and retain the normal partner selection order.
+        var footer = AddRow(page, "Progress", 84);
+        _matchButton = AddButton(footer, Label("matchPreview"), MatchLevel, 34, 710);
+        _partnersMessage = AddText(footer, string.Empty, 32);
+        _partnersMessage.GetComponent<LayoutElement>().preferredWidth = 1050;
+        _partnersMessage.GetComponent<LayoutElement>().preferredHeight = 84;
         BuildCombatPrompt();
 
         var amount = NewPage(AmountPage);
@@ -275,9 +290,14 @@ internal sealed class SessionMenu : GameStyledMenu {
         AddButton(confirm, Label("cancel"), () => ShowPage(PartnersPage));
         AddButton(confirm, Label("send"), Confirm);
 
+        BuildPeerMatchPages();
         var match = NewPage(MatchPage);
-        _matchStatus = AddText(match, string.Empty, 30);
-        AddText(match, Label("matchScope"), 28);
+        AddText(match, Label("matchLegacy"), 30).GetComponent<LayoutElement>().preferredHeight = 94;
+        _matchMaps = AddButton(match, string.Empty, () => SelectExtra(MatchExtras.Maps), 32);
+        _matchTram = AddButton(match, string.Empty, () => SelectExtra(MatchExtras.Tram), 32);
+        _matchStatus = AddText(match, string.Empty, 28);
+        _matchStatus.GetComponent<LayoutElement>().preferredHeight = 148;
+        AddText(match, Label("matchScope"), 28).GetComponent<LayoutElement>().preferredHeight = 82;
         AddButton(match, Label("cancel"), CancelMatch);
         _matchConfirm = AddButton(match, Label("matchConfirm"), ConfirmMatch);
 
@@ -554,8 +574,20 @@ internal sealed class SessionMenu : GameStyledMenu {
         _codeButton.gameObject.SetActive(hosting && Host.GameCode != null);
         _invite.gameObject.SetActive(hosting && Steam?.Hosting == true);
         var match = _actions.Match;
-        _matchButton.gameObject.SetActive(match is { Host: false, Allowed: true });
+        _matchButton.gameObject.SetActive(match is { Allowed: true } && (match.SupportsPeers || !match.Host));
         if (match != null) {
+            SetButtonText(_matchButton, Label(match.SupportsPeers ? "matchPreview" : "matchHostOnly"));
+            _matchButton.interactable = !match.Committing;
+            if (CurrentPage is SourcesPage or SelectionPage or GainsPage) RefreshPeerMatch(match);
+        }
+        if (CurrentPage == MatchPage && match != null) {
+            _matchMaps.gameObject.SetActive(match.SupportsExtras);
+            _matchTram.gameObject.SetActive(match.SupportsExtras);
+            if (match.SupportsExtras) {
+                string State(MatchExtras flag) => Label((match.Extras & flag) != 0 ? "settingOn" : "settingOff");
+                SetButtonText(_matchMaps, Label("matchMaps", State(MatchExtras.Maps)));
+                SetButtonText(_matchTram, Label("matchTram", State(MatchExtras.Tram)));
+            }
             _matchStatus.text = match.Status;
             _matchConfirm.gameObject.SetActive(match.WaitingConfirm);
         }
@@ -614,9 +646,20 @@ internal sealed class SessionMenu : GameStyledMenu {
 
     private void MatchLevel() {
         if (Busy || _actions?.Match is not { } match) return;
-        if (match.Host || !match.Allowed) return;
+        if (!match.Allowed || match.Committing) return;
+        if (match.SupportsPeers) {
+            ChooseSource();
+            return;
+        }
+        if (match.Host) return;
         match.Request();
         ShowPage(MatchPage);
+    }
+
+    private void SelectExtra(MatchExtras extra) {
+        if (Busy || _actions?.Match is not { SupportsExtras: true } match) return;
+        match.Request(match.Extras ^ extra);
+        RefreshPartners();
     }
 
     private void ConfirmMatch() {
@@ -712,7 +755,9 @@ internal sealed class SessionMenu : GameStyledMenu {
         else if (CurrentPage is GearPage or CodePage or RemovePage or StatusPage) {
             ClearHostPage();
             ShowPage(PartnersPage);
-        } else if (CurrentPage == MatchPage) CancelMatch();
+        } else if (CurrentPage is MatchPage or SourcesPage) CancelMatch();
+        else if (CurrentPage == SelectionPage) ChooseSource();
+        else if (CurrentPage == GainsPage) EditSelection();
         else if (CurrentPage != PartnersPage) ShowPage(CurrentPage - 1);
         else UIManager.instance.StartCoroutine(BackToPauseRoutine());
     }
@@ -751,12 +796,16 @@ internal sealed class SessionMenu : GameStyledMenu {
             RemovePage => "removeGuest",
             CodePage => "gameCode",
             GearPage => "gear",
-            MatchPage => "matchPreview",
+            MatchPage => "matchHostOnly",
+            SourcesPage => "matchPick",
+            SelectionPage => "matchPreview",
+            GainsPage => _submitted ? "matchPreview" : "matchReview",
             _ => "partners"
         });
     }
 
     private void Update() {
+        if (CurrentPage == GainsPage) ArmConfirmation();
         if (_directReply) {
             var ui = UIManager.instance;
             var gm = global::GameManager.instance;

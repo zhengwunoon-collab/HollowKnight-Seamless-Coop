@@ -37,8 +37,12 @@ internal partial class UiManager {
         if (card.player != null) {
             try {
                 if (card.player["mapZone"] != null && card.player["maxHealthBase"] != null &&
-                    card.player["geo"] != null && card.player["playTime"] != null)
+                    card.player["geo"] != null && card.player["playTime"] != null) {
                     stats = SlotStats(card.player);
+                    var source = card.label == "slotBackup" ? "backup" : "owner";
+                    var time = card.player.Value<float>("playTime") > 0 ? "timed" : "zero";
+                    Game.Server.Save.CampaignFiles.TraceSave($"card-{source}-{time}");
+                }
             } catch (System.Exception e) when (e is Newtonsoft.Json.JsonException or System.FormatException
                 or System.InvalidCastException or System.OverflowException or System.ArgumentException) {
                 // Keep recovery reachable when one slot contains malformed display fields.

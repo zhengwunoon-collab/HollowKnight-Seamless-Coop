@@ -65,8 +65,25 @@ internal class NetClient : INetClient {
     /// The DTLS client instance for handling DTLS connections.
     /// </summary>
     private DtlsClient _dtlsClient;
-    private volatile int _generation;
+    private readonly object _receiveLock = new();
+    private Action<byte[], int> _receive;
+    // A fragment may reach the transport without forming a valid heartbeat.
+    private volatile int _lastInbound;
+    internal int InboundAge {
+        get {
+            var tick = _lastInbound;
+            return tick == 0 ? -1 : System.Math.Max(0, unchecked(Environment.TickCount - tick));
+        }
+    }
     private IReliableTransport _steam;
+
+    // Local dispatch generation, not an account or campaign identifier.
+    // Disconnect retires it before the native return-to-title transition.
+    internal void TraceLifecycle(string step) {
+        var generation = _packetManager.ClientGeneration;
+        if (generation != 0)
+            Logger.Info(FormattableString.Invariant($"[CampaignCheck] {DateTime.UtcNow:HHmmssfff} session={step} conn={generation}"));
+    }
 
     /// <summary>
     /// Chunk sender instance for sending large amounts of data.
@@ -129,12 +146,22 @@ internal class NetClient : INetClient {
     ) {
         Logger.Debug("Starting client connection");
         ConnectionStatus = ClientConnectionStatus.Connecting;
-        var generation = ++_generation;
+        var generation = _packetManager.BeginClientSession();
+        TraceLifecycle(automatic ? "retry-udp" : steam == null ? "manual-udp" : "manual-steam");
+        _lastInbound = 0;
+        // A DTLS receive can already be in flight when unsubscribed. Finish
+        // decoding it before resetting the shared chunk and sequence state.
+        _receive = (bytes, length) => {
+            lock (_receiveLock) {
+                if (generation == _packetManager.ClientGeneration) OnReceiveData(bytes, length);
+            }
+        };
         if (steam != null) {
             _steam = steam;
-            _steam.DataReceivedEvent += OnReceiveData;
+            _steam.DataReceivedEvent += _receive;
             _steam.Connect(address, port);
             UpdateManager.ReliableSend = _steam.SendReliable;
+            UpdateManager.SteamWriter = (_steam as SteamEncryptedTransport)?.Writer;
             UpdateManager.Timing = (_steam as SteamEncryptedTransport)?.Timing;
             BeginLogin();
             return;
@@ -172,12 +199,12 @@ internal class NetClient : INetClient {
 
             // A cancelled DTLS handshake owns only its own socket.
             ThreadUtil.RunActionOnMainThread(() => {
-                if (_generation != generation) {
+                if (_packetManager.ClientGeneration != generation) {
                     transport.Disconnect();
                     return;
                 }
                 _dtlsClient = transport;
-                transport.DataReceivedEvent += OnReceiveData;
+                transport.DataReceivedEvent += _receive;
                 UpdateManager.DtlsTransport = transport.DtlsTransport;
                 // A large login response may itself be segmented. Wait for the
                 // explicit echo before sending any indexed updates in return.
@@ -202,7 +229,7 @@ internal class NetClient : INetClient {
     /// Disconnect from the current server.
     /// </summary>
     public void Disconnect() {
-        _generation++;
+        lock (_receiveLock) _packetManager.ClientGeneration++;
         UpdateManager.StopUpdates();
         UpdateManager.TimeoutEvent -= OnConnectTimedOut;
         UpdateManager.TimeoutEvent -= OnUpdateTimedOut;
@@ -211,15 +238,16 @@ internal class NetClient : INetClient {
         _chunkReceiver.Reset();
         
         if (_steam != null) {
-            _steam.DataReceivedEvent -= OnReceiveData;
+            _steam.DataReceivedEvent -= _receive;
             SteamSession.Trace("disconnect");
             _steam.Disconnect();
             _steam = null;
         } else if (_dtlsClient != null) {
-            _dtlsClient.DataReceivedEvent -= OnReceiveData;
+            _dtlsClient.DataReceivedEvent -= _receive;
             _dtlsClient.Disconnect();
             _dtlsClient = null;
         }
+        _receive = null;
         _leftoverData = null;
 
         ConnectionStatus = ClientConnectionStatus.NotConnected;
@@ -244,18 +272,22 @@ internal class NetClient : INetClient {
             return;
         }
         
+        _lastInbound = Environment.TickCount;
         var packets = PacketManager.HandleReceivedData(buffer, length, ref _leftoverData, UpdateManager.Segments);
+        if (packets.Count == 0) UpdateManager.Timing?.NoFrame(_leftoverData != null);
         
         foreach (var packet in packets) {
             // Create a ClientUpdatePacket from the raw packet instance,
             // and read the values into it
             var clientUpdatePacket = new ClientUpdatePacket();
             if (!clientUpdatePacket.ReadPacket(packet)) {
+                UpdateManager.Timing?.BadPacket();
                 // If ReadPacket returns false, we received a malformed packet, which we simply ignore for now
                 continue;
             }
 
             UpdateManager.OnReceivePacket<ClientUpdatePacket, ClientUpdatePacketId>(clientUpdatePacket);
+            clientUpdatePacket.StampRoster(UpdateManager.ReceivedThrough);
 
             // First check for slice or slice ack data and handle it separately by passing it onto either the chunk 
             // sender or chunk receiver
@@ -281,6 +313,7 @@ internal class NetClient : INetClient {
     }
     
     private void OnServerInfoReceived(ServerInfo serverInfo) {
+        if (ConnectionStatus != ClientConnectionStatus.Connecting) return;
         if (serverInfo.ConnectionResult == ServerConnectionResult.Accepted && serverInfo.FullSynchronisation &&
             AdmissionProfile.CheckReply(serverInfo) is string mismatch) {
             HandleConnectFailed(new ConnectionFailedMessageResult {
@@ -302,14 +335,12 @@ internal class NetClient : INetClient {
             }
             if (serverInfo.FullSynchronisation) UpdateManager.UseSessionTimeout();
 
-            // Invoke callback if it exists on the main thread of Unity
-            var generation = _generation;
-            ThreadUtil.RunActionOnMainThread(() => {
-                if (generation == _generation) ConnectEvent?.Invoke(serverInfo);
-            });
-
+            // PacketManager already dispatched this reply on the main thread.
+            // Install gameplay handlers now, before the next frame can receive
+            // and acknowledge an update for the new session.
             ConnectionStatus = ClientConnectionStatus.Connected;
             if (_steam != null) SteamSession.Trace("admitted");
+            ConnectEvent?.Invoke(serverInfo);
             return;
         }
 
@@ -341,17 +372,17 @@ internal class NetClient : INetClient {
     /// </summary>
     private void OnConnectTimedOut() => HandleConnectFailed(new ConnectionFailedResult {
         Reason = ConnectionFailedReason.TimedOut
-    });
+    }, heartbeat: true);
 
     /// <summary>
     /// Callback method for when the client times out while connected.
     /// </summary>
     private void OnUpdateTimedOut() {
         UpdateManager.TraceSession("timeout-pending");
-        var generation = _generation;
+        var generation = _packetManager.ClientGeneration;
         ThreadUtil.RunActionOnMainThread(() => {
             // A valid update can arrive while this callback waits for the Unity main thread.
-            if (generation != _generation || !IsConnected) return;
+            if (generation != _packetManager.ClientGeneration || !IsConnected) return;
             if (!UpdateManager.IsTimedOut) {
                 UpdateManager.TraceSession("timeout-cleared");
                 return;
@@ -364,10 +395,17 @@ internal class NetClient : INetClient {
     /// <summary>
     /// Handles a failed connection with the given result.
     /// </summary>
-    private void HandleConnectFailed(ConnectionFailedResult result, int? attempt = null) {
-        var generation = attempt ?? _generation;
+    private void HandleConnectFailed(ConnectionFailedResult result, int? attempt = null, bool heartbeat = false) {
+        var generation = attempt ?? _packetManager.ClientGeneration;
         ThreadUtil.RunActionOnMainThread(() => {
-            if (generation != _generation || ConnectionStatus != ClientConnectionStatus.Connecting) return;
+            if (generation != _packetManager.ClientGeneration || ConnectionStatus != ClientConnectionStatus.Connecting) return;
+            if (heartbeat && !UpdateManager.IsTimedOut) return;
+            TraceLifecycle(result.Reason switch {
+                ConnectionFailedReason.TimedOut => "login-timeout",
+                ConnectionFailedReason.IOException or ConnectionFailedReason.SocketException => "login-io",
+                ConnectionFailedReason.InvalidAddons => "login-addons",
+                _ => "login-denied"
+            });
             Disconnect();
             ConnectFailedEvent?.Invoke(result);
         });

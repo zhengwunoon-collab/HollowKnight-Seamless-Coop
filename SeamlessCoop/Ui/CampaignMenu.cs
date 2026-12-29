@@ -19,8 +19,16 @@ internal partial class UiManager {
             slot.ClearCache();
     }
 #endif
-    internal void ShowReconnect(Action cancel) =>
-        ShowCampaignChoices(Label("retrying"), new() { (Label("cancel"), cancel) }, cancel, addBack: false);
+    internal void ShowReconnect(Action cancel, Func<bool> current) {
+        // HideCurrentMenu handles dynamic screens but not the title artwork or buttons.
+        System.Collections.IEnumerator Open() {
+            yield return LeaveTitle();
+            if (current() && UM.menuState == GlobalEnums.MainMenuState.MAIN_MENU)
+                ShowCampaignChoices(Label("retrying"), new() { (Label("cancel"), cancel) }, cancel, addBack: false);
+        }
+
+        UM.StartCoroutine(Open());
+    }
 
     internal void ReconnectAttempt(int attempt, int max) {
         if (_campaignMenu && UM.currentDynamicMenu == _campaignMenu)
@@ -28,7 +36,9 @@ internal partial class UiManager {
     }
 
     internal void CloseReconnect() {
-        if (UM.currentDynamicMenu == _campaignMenu) UM.UIGoToMainMenu();
+        if (_campaignMenu && UM.currentDynamicMenu == _campaignMenu &&
+            UM.menuState == GlobalEnums.MainMenuState.DYNAMIC_MENU)
+            ReturnToTitle();
     }
 
     internal CampaignSave SelectedCampaign { get; private set; }
@@ -325,14 +335,40 @@ internal partial class UiManager {
         ShowCampaignChoices(Label("importVanilla"), choices, back);
     }
 
+    private bool? _pendingHost;
+
     internal void StartCampaign(int slot, string username, int port) {
         var record = CampaignFiles.Read(slot, _modSettings.AuthKey);
-        CampaignFiles.Enter(slot, record);
         SelectedCampaign = record;
+        _pendingHost = record == null;
         try {
+            CampaignFiles.Enter(slot, record);
             RequestServerStartHostEvent?.Invoke(port);
             RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
+        } catch (System.Net.Sockets.SocketException) {
+            // A failed bind can leave both the selected profile and a partial server.
+            OnFailedConnect(new Networking.Client.ConnectionFailedResult {
+                Reason = Networking.Client.ConnectionFailedReason.SocketException
+            });
+        } catch {
+            AbortHostLogin();
+            throw;
         } finally { SelectedCampaign = null; }
-        EnterGameFromMultiplayerMenu(record == null);
+    }
+
+    // The local Knight must also pass the handshake. Until then the game
+    // must not start a native save or accept gameplay input.
+    internal void EnterHostedCampaign() {
+        if (_pendingHost is not bool newGame) return;
+        _pendingHost = null;
+        EnterGameFromMultiplayerMenu(newGame);
+    }
+
+    private bool AbortHostLogin() {
+        if (_pendingHost == null) return false;
+        _pendingHost = null;
+        RequestServerStopHostEvent?.Invoke();
+        CampaignFiles.Detach();
+        return true;
     }
 }

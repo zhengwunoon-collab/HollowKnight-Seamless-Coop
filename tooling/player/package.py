@@ -63,7 +63,8 @@ def compile_setup(test, manual=False):
         diagnostic.append(identity('Diagnostics'))
         subprocess.run(diagnostic, cwd=ROOT, check=True, env=dict(os.environ, DOTNET_ROOT=str(SDK)))
     command.append(identity('Setup'))
-    command.extend(['/define:INSTALL_TOOL', ROOT/'SeamlessCoop/Support/LastOperation.cs', *sorted(HERE.glob('*.cs'))])
+    command.extend(['/define:INSTALL_TOOL', ROOT/'SeamlessCoop/Support/LastOperation.cs', ROOT/'SeamlessCoop/Support/ViewIndex.cs',
+                    *sorted(HERE.glob('*.cs'))])
     if test:
         command.extend(['/main:SeamlessCoop.Setup.Check', ROOT/'tests/phase5/Check.cs'])
     subprocess.run(command, check=True, cwd=ROOT, env=dict(os.environ, DOTNET_ROOT=str(SDK)))

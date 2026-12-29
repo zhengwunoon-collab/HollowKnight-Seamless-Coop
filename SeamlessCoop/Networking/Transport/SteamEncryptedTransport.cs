@@ -10,6 +10,7 @@ internal sealed class SteamEncryptedTransport : IReliableTransport {
     private readonly ConcurrentQueue<byte[]> _incoming = new();
     private readonly ulong _remoteSteamId;
     private readonly ulong _lobby;
+    internal SteamWriter Writer { get; }
     private readonly Guid _connection = Guid.NewGuid();
     private SteamLoopbackChannel _cachedLoopbackChannel;
     private volatile bool _isConnected;
@@ -25,6 +26,7 @@ internal sealed class SteamEncryptedTransport : IReliableTransport {
         _platform = platform;
         _remoteSteamId = owner;
         _lobby = platform.Lobby;
+        if (owner != platform.LocalId) Writer = new SteamWriter(platform, owner);
     }
 
     public void Connect(string address, int port) {
@@ -46,17 +48,17 @@ internal sealed class SteamEncryptedTransport : IReliableTransport {
     private void SendInternal(byte[] buffer, int offset, int length, bool reliable) {
         if (!_isConnected) return;
         if (_cachedLoopbackChannel != null) {
-            _cachedLoopbackChannel.SendToServer(buffer, offset, length);
+            _cachedLoopbackChannel.SendToServer(this, buffer, offset, length);
             return;
         }
-        SteamFrame.Send(_platform, _remoteSteamId, _lobby, _connection, buffer, offset, length, reliable);
+        Writer.Send(SteamFrame.Encode(_lobby, _connection, buffer, offset, length), reliable);
     }
 
     public void Disconnect() {
         _isConnected = false;
         if (Timing is { } timing) timing.Delivery = default;
         if (_cachedLoopbackChannel != null) {
-            _cachedLoopbackChannel.UnregisterClient();
+            _cachedLoopbackChannel.UnregisterClient(this);
             _cachedLoopbackChannel = null;
             SteamLoopbackChannel.ReleaseIfEmpty();
         }
@@ -77,8 +79,15 @@ internal sealed class SteamEncryptedTransport : IReliableTransport {
 
     internal void Receive(ulong sender, byte[] data, int length) {
         if (!_isConnected || sender != _remoteSteamId || _cachedLoopbackChannel != null ||
-            !SteamFrame.Read(data, length, _lobby, out var id) || id != _connection || length == SteamFrame.Header) return;
-        if (Timing is { } timing) timing.Delivery.Delivered();
+            !SteamFrame.Read(data, length, _lobby, out var id) || length == SteamFrame.Header) return;
+        if (id != _connection) {
+            Timing?.StaleStream();
+            return;
+        }
+        if (Timing is { } timing) {
+            timing.Routed();
+            timing.Delivery.Delivered();
+        }
         var packet = data.AsSpan(SteamFrame.Header, length - SteamFrame.Header).ToArray();
         DataReceivedEvent?.Invoke(packet, packet.Length);
     }

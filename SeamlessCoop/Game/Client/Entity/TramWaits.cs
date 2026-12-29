@@ -75,10 +75,6 @@ internal static class TramWaits {
     private static float _waitingSince = -1f;
 
     private static float _mismatchSince = -1f;
-
-
-    private static bool _departed;
-
     private static float _departStart = -1f;
 
     private static float _departDir;
@@ -86,28 +82,102 @@ internal static class TramWaits {
     private static Transform _door;
     private static Vector3 _doorFrom;
 
-    private static PlayMakerFSM _stag, _stationTram;
-    private static Vector3 _home;
+    private static PlayMakerFSM _stag, _exit, _arriving;
 
     private static PlayMakerFSM _console;
     private static bool _expired;
 
-    // The native increment is relative to PlayerData, not to the displayed
-    // station. A concurrent rider may have already moved it while we were
-    // answering. Finish this prompt without issuing another TRAM MOVE.
-    internal static bool FinishExpiredPrompt(HutongGames.PlayMaker.FsmState state) {
-        if (!_inside || state.Fsm.Name != ConsoleFsm || state.Fsm.GameObject.name != "Inspect Region") return false;
+    // All five station gates are children of Tram Main. Away moves the car
+    // and deactivates door_tram, which makes EnterHero's child lookup fail.
+    // Let the arriving Knight finish using that gate before Init reads the
+    // shared position. Never delay another visitor or write a position here.
+    internal static bool DeferStation(HutongGames.PlayMaker.Fsm fsm) {
+        if (fsm.Name != StationTramFsm || fsm.ActiveStateName != "Pause" ||
+            fsm.GameObject.name != StationTramName || System.Array.IndexOf(Stations, fsm.GameObject.scene.name) < 0)
+            return false;
+        if (_arriving == fsm.FsmComponent) return true;
+        var gm = global::GameManager.instance;
+        if (!gm || gm.entryGateName != "door_tram" ||
+            !gm.IsInSceneTransition && gm.gameState != GlobalEnums.GameState.ENTERING_LEVEL) return false;
+        var pd = PlayerData.instance;
+        var vars = fsm.FsmComponent.FsmVariables;
+        if (pd.GetInt(vars.FindFsmString("PD Position Int").Value) == vars.FindFsmInt("Station Position").Value &&
+            pd.GetBool(vars.FindFsmString("PD Opened Bool").Value)) return false;
+        _arriving = fsm.FsmComponent;
+        gm.OnFinishedEnteringScene += Arrived;
+        gm.UnloadingLevel += CancelArrival;
+        return true;
+    }
+
+    private static void CancelArrival() {
+        var gm = global::GameManager.instance;
+        gm.OnFinishedEnteringScene -= Arrived;
+        gm.UnloadingLevel -= CancelArrival;
+        _arriving = null;
+    }
+
+    private static void Arrived() {
+        var tram = _arriving;
+        CancelArrival();
+        if (tram && tram.isActiveAndEnabled && tram.ActiveStateName == "Pause") tram.SetState("Init");
+    }
+
+    private enum Cabin { Wait, AtStation, Depart }
+
+    // A door which already accepted this Knight owns the exit. Otherwise
+    // the received destination commits the ride even before the next poll.
+    private static Cabin ActionFor(string door, string tram, int shown, int position) {
+        if (door is "WP Door?" or "Audio Snapshots" or "Send Compass Event" or "Enter Anim?" or
+            "Enter" or "Change Scene" || tram != InsideTramIdle) return Cabin.Wait;
+        return shown == position ? Cabin.AtStation : Cabin.Depart;
+    }
+
+    private static Cabin CabinAction(out int direction) {
+        direction = 0;
+        var gm = global::GameManager.instance;
+        if (!_tram || !gm || gm.IsInSceneTransition || PlayerData.instance == null) return Cabin.Wait;
+        var shown = _tram.FsmVariables.FindFsmInt("Tram Position");
+        if (shown == null) return Cabin.Wait;
+        var position = PlayerData.instance.GetInt(PositionField);
+        direction = position - shown.Value;
+        return ActionFor(_exit ? _exit.ActiveStateName : null, _tram.ActiveStateName, shown.Value, position);
+    }
+
+    internal static bool Intercept(HutongGames.PlayMaker.FsmState state) {
+        // Tram Door destroys its prompt marker in Init. A return to the
+        // same loaded platform must reuse the prompt at its original point.
+        if (_station && state.Name == "Init" && state.Fsm.Name == "Tram Door" &&
+            state.Fsm.GameObject.name == "Door Inspect" && state.Fsm.GameObject.scene.name == _scene &&
+            state.Fsm.FsmComponent.FsmVariables.FindFsmGameObject("Prompt").Value) {
+            state.Fsm.FsmComponent.SetState("Out Of Range");
+            return true;
+        }
+        if (!_inside) return false;
+        if (state.Name == "Can Enter?" && state.Fsm.Name == "Door Control" &&
+            state.Fsm.GameObject.name == "door1" && state.Fsm.GameObject.scene.name == _scene) {
+            _exit = state.Fsm.FsmComponent;
+            if (CabinAction(out _) != Cabin.AtStation) {
+                _exit.SetState("Cancel Frame");
+                return true;
+            }
+            // Door Target reads PlayerData a frame after load, while the car
+            // waits for entry. Refresh its own mapping if admission raced it.
+            var target = PlayMakerFSM.FindFsmOnGameObject(state.Fsm.GameObject, "Door Target");
+            if (target && target.FsmVariables.FindFsmInt("Tram Position")?.Value != PlayerData.instance.GetInt(PositionField))
+                target.SendEvent(ArriveEvent);
+            return false;
+        }
+
+        // The native increment is relative to PlayerData. Never commit a
+        // second journey from a confirmation belonging to an earlier stop.
+        if (state.Fsm.Name != ConsoleFsm || state.Fsm.GameObject.name != "Inspect Region") return false;
         if (state.Name == "Prompt") {
             _console = state.Fsm.FsmComponent;
             _expired = false;
         }
         if (_console != state.Fsm.FsmComponent || state.Name != ConsoleWaiting) return false;
         _console = null;
-        if (!_expired) {
-            if (!_tram || _tram.ActiveStateName != InsideTramIdle) return false;
-            var shown = _tram.FsmVariables.FindFsmInt("Tram Position");
-            if (shown == null || shown.Value == PlayerData.instance.GetInt(PositionField)) return false;
-        }
+        if (!_expired && CabinAction(out _) == Cabin.AtStation) return false;
         state.Fsm.FsmComponent.SetState("Convo End");
         return true;
     }
@@ -115,12 +185,11 @@ internal static class TramWaits {
     private static string PositionField => _scene == "Room_Tram" ? "tramLowerPosition" : "tramRestingGroundsPosition";
 
     internal static void Enter(HutongGames.PlayMaker.FsmState state) {
+        if (_inside && !_tram && state.Name == InsideTramIdle && state.Fsm.Name == InsideTramFsm &&
+            state.Fsm.GameObject.name == InsideTramName && state.Fsm.GameObject.scene.name == _scene)
+            _tram = state.Fsm.FsmComponent;
         if (_console && state.Fsm.Name == InsideTramFsm && state.Name == "Shake" &&
             state.Fsm.GameObject.name == InsideTramName) _expired = true;
-        if (state.Fsm.Name == StationTramFsm && state.Name == "Init") {
-            _stationTram = state.Fsm.FsmComponent;
-            _home = _stationTram.transform.position;
-        }
         if (state.Fsm.Name != "Stag Control") return;
         // Only track a station the native gate has already opened here.
         if (state.Name is "Station Opened" or "Arrive Anim" or "Activate") _stag = state.Fsm.FsmComponent;
@@ -147,17 +216,16 @@ internal static class TramWaits {
     }
 
     public static void Update(string scene) {
-        if (scene == null) _stag = _stationTram = null;
+        if (scene == null) _stag = null;
         else ReconcileStag();
         if (scene != _scene) {
             _scene = scene;
-            _console = null;
+            _console = _exit = null;
             _station = System.Array.IndexOf(Stations, scene) >= 0;
             _inside = System.Array.IndexOf(Insides, scene) >= 0;
             _tram = null;
             _waitingSince = -1f;
             _mismatchSince = -1f;
-            _departed = false;
             _departStart = -1f;
             _door = null;
             _talkers = _station ? new[] { NewTalker(CallBoxName, CallBoxFsm) }
@@ -178,6 +246,7 @@ internal static class TramWaits {
 
         if (_departStart >= 0f) {
             AnimateDeparture(now);
+            return;
         }
 
         if (now < _nextCheck) {
@@ -319,13 +388,9 @@ internal static class TramWaits {
         var tramAway = tramState == TramAwayState;
         var boxState = box.Convo.ActiveStateName;
         var calling = boxState != CallBoxAway && boxState != CallBoxHere && boxState != CallBoxCalled;
-        if (!tramHere) {
-            _departed = false;
-        }
-
         ReconcileCallBox(box, here, tramHere, tramAway, boxState, stuck);
 
-        var depart = !here && tramHere && !calling && !_departed;
+        var depart = !here && tramHere && !calling;
         var arrive = here && tramAway && !calling;
         if (!depart && !arrive) {
             _mismatchSince = -1f;
@@ -342,14 +407,19 @@ internal static class TramWaits {
 
         _mismatchSince = -1f;
         if (depart) {
-            StartDeparture(position > station.Value ? 1f : -1f, tramState, now);
+            // Do not switch off the FSM returning control after insertion.
+            if (!stuck && !global::GameManager.instance.IsInSceneTransition)
+                StartDeparture(position > station.Value ? 1f : -1f, now);
         } else {
             var tram = _tram;
             // CALL TRAM opens the door unconditionally for the caller.
             // A bystander must still inspect the door and present their own pass.
             var opened = tram.FsmVariables.FindFsmString("PD Opened Bool")?.Value;
-            if (tram == _stationTram && !string.IsNullOrEmpty(opened) && !PlayerData.instance.GetBool(opened)) {
-                tram.transform.position = _home;
+            if (!string.IsNullOrEmpty(opened) && !PlayerData.instance.GetBool(opened)) {
+                // Set Left / Set Right disabled inspection. Closed only
+                // disables Door Region and expects the original active prompt.
+                tram.transform.position = tram.FsmVariables.FindFsmVector3("Start Pos").Value;
+                tram.FsmVariables.FindFsmGameObject("Door Inspect").Value.SetActive(true);
                 tram.SetState("Init");
             } else {
                 tram.SendEvent(CallTramEvent);
@@ -383,21 +453,29 @@ internal static class TramWaits {
         }
     }
 
-    private static void StartDeparture(float direction, string tramState, float now) {
-        _departed = true;
+    private static void StartDeparture(float direction, float now) {
         _departStart = now;
         _departDir = direction;
         _departFrom = _tram.transform.position;
 
-        _door = tramState != "Closed" ? _tram.transform.Find("Door") : null;
+        // Inserting a pass at a stationary car opens the actual door while
+        // Tram Main still says Closed. Reverse that movement on departure too.
+        var variables = _tram.FsmVariables;
+        var region = variables.FindFsmGameObject("Door Region").Value;
+        _door = region.activeSelf ? variables.FindFsmGameObject("Door").Value.transform : null;
         if (_door != null) {
             _doorFrom = _door.position;
         }
 
-        var region = _tram.transform.Find("door_tram");
-        if (region != null) {
-            region.gameObject.SetActive(false);
-        }
+        ClosePrompt(region, "Door Control");
+        ClosePrompt(variables.FindFsmGameObject("Door Inspect").Value, "Tram Door");
+    }
+
+    private static void ClosePrompt(GameObject owner, string name) {
+        if (!owner.activeSelf) return;
+        var fsm = PlayMakerFSM.FindFsmOnGameObject(owner, name);
+        if (fsm && fsm.ActiveStateName == "In Range") fsm.SendEvent("OUT OF RANGE");
+        owner.SetActive(false);
     }
 
     private static void AnimateDeparture(float now) {
@@ -429,20 +507,11 @@ internal static class TramWaits {
     }
 
     private static void ReconcileInside() {
-        if (_tram == null || PlayerData.instance == null) {
-            return;
-        }
-
-        var position = PlayerData.instance.GetInt(PositionField);
-        var shown = _tram.FsmVariables.FindFsmInt("Tram Position");
-        if (_tram.ActiveStateName != InsideTramIdle || shown == null || shown.Value == position) {
-            return;
-        }
+        if (CabinAction(out var direction) != Cabin.Depart) return;
 
         var tram = _tram;
         var vector = tram.FsmVariables.FindFsmVector3("BG Tween Vector");
-        var forward = position > shown.Value;
-        if (vector != null) vector.Value = new Vector3(forward ? -30f : 30f, 0f, 0f);
+        if (vector != null) vector.Value = new Vector3(direction > 0 ? -30f : 30f, 0f, 0f);
         // Set L/R would increment the shared destination a second time.
         tram.SetState("Shake");
     }

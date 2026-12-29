@@ -28,6 +28,9 @@ internal sealed record OwnedArea : IRoomData {
             Animation.AnimationClip.ShadowDashSharp or Animation.AnimationClip.ShadowDashDownSharp);
     internal bool SpiritFlight => Kind is AreaKind.Spirit or AreaKind.Shade;
     internal bool Launch => SpiritFlight || Kind is AreaKind.FlukeLaunch1 or AreaKind.FlukeLaunch2 or AreaKind.PelletLaunch;
+    internal bool HasFinitePose => float.IsFinite(X) && float.IsFinite(Y) &&
+        (!Launch || float.IsFinite(VelocityX) && float.IsFinite(VelocityY) &&
+            float.IsFinite(Spin) && float.IsFinite(Rotation) && float.IsFinite(ScaleX) && float.IsFinite(ScaleY));
     internal bool Burst => Kind is AreaKind.FlukeBurst1 or AreaKind.FlukeBurst2 or AreaKind.PelletBurst;
     public ushort Owner;
     public uint Receipt;

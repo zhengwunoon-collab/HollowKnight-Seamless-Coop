@@ -27,9 +27,15 @@ internal abstract partial class ServerManager {
             (byte) ((Flower ? GodhomeDoor.Flower : 0) | (visitor is { Clean: false } ? Damaged : 0) |
                     (visitor is { Revive: true } ? NextLife : 0)), request);
 
+        internal byte Next(byte stage) {
+            do { stage++; } while (stage < Route.Length && Route[stage] == null);
+            return stage;
+        }
+
         internal bool Advance() {
-            if (Stage + 1 >= Route.Length) return false;
-            do { Stage++; } while (Route[Stage] == null);
+            var next = Next(Stage);
+            if (next >= Route.Length) return false;
+            Stage = next;
             return true;
         }
     }
@@ -38,6 +44,8 @@ internal abstract partial class ServerManager {
         internal bool Clean, Revive, Ready, Admitted, Rejoining;
         internal byte Stage;
         internal ServerPlayerData Peer;
+        internal EncounterVitals Vitals;
+        internal EncounterVitals ReturnVitals => Revive ? Vitals with { Masks = 1, Blue = 0 } : Vitals;
     }
 
     private readonly Dictionary<ushort, Run> _runs = new();
@@ -50,7 +58,8 @@ internal abstract partial class ServerManager {
             ticket.Bytes(op, peer.Gifts.Login, peer.Room));
 
     private void OnGodhomeDoor(ServerPlayerData peer, byte[] bytes) {
-        if (!peer.CooperativeChallenges || !GodhomeDoor.Read(bytes, peer.Gifts.Login, peer.Room, out var ticket)) return;
+        if (!peer.CooperativeChallenges || peer.Room.Generation == 0 ||
+            !GodhomeDoor.Read(bytes, peer.Gifts.Login, peer.Room, out var ticket)) return;
         var map = SaveDataMapping.Instance;
         if (!map.PlayerDataIndices.TryGetValue(ticket.Field, out string field)) return;
         var tier = Tier(field);
@@ -68,7 +77,7 @@ internal abstract partial class ServerManager {
         if (peer.CurrentScene != Foyer(tier)) return;
         if (bytes[0] == Resume) {
             if (run?.Id == ticket.Attempt && run.Party.TryGetValue(member, out var current) &&
-                current.Rejoining && current.Peer == peer) ReplyDoor(peer, run.View(0, current), Resume);
+                current.Rejoining && current.Peer == peer) ReplyResume(run, current);
             else ReplyDoor(peer, ticket, Closed);
             return;
         }
@@ -122,24 +131,32 @@ internal abstract partial class ServerManager {
         var seat = run.Party[member];
         if (seat.Peer != peer) return scene;
         if (seat.Rejoining && scene == Foyer(run.Tier)) return scene;
-        seat.Rejoining = false;
         if (scene == "GG_Boss_Door_Entrance" && run.Tier != 0) return scene + "#" + run.Id;
         if (scene == run.Route[run.Stage]) {
+            seat.Rejoining = false;
             seat.Stage = run.Stage;
             seat.Ready = false;
-            if (seat.Revive) {
-                ApplyGodhomeRevival(peer, run.Room);
-                seat.Revive = false;
-            }
+            // Commit the authorized life only on a real visit. A second
+            // disconnect before the first report must see the same result.
+            peer.Vitals = seat.Vitals = seat.ReturnVitals;
+            seat.Revive = false;
             return run.Room;
         }
-        if (seat.Stage != run.Stage && run.Route[seat.Stage] == scene) {
-            return scene + "#retired." + run.Id;
+        if (seat.Stage < run.Stage) {
+            // A ticket names the destination. A continuing Knight instead
+            // loads the native successor of the last room they entered.
+            var next = run.Next(seat.Stage);
+            if (run.Route[seat.Stage] == scene ||
+                seat.Admitted && !seat.Rejoining && next < run.Stage && run.Route[next] == scene) {
+                seat.Clean = false;
+                return scene + "#retired." + run.Id;
+            }
         }
         // Non-combat narrative interludes lead to the next native scene.
         if (run.Tier != 0 && !BossRoster.Godhome(run.Route[run.Stage]) && run.Route[run.Stage] != "GG_Spa" &&
             run.Stage + 1 < run.Route.Length && scene == run.Route[run.Stage + 1]) {
             run.Advance();
+            seat.Rejoining = false;
             seat.Stage = run.Stage;
             return run.Room;
         }
@@ -147,10 +164,18 @@ internal abstract partial class ServerManager {
         return scene;
     }
 
+    // Another clear can overtake the reply itself. Track the destination
+    // actually issued, not the stage that was current at login. A ticket
+    // alone never admits or revives the returning Knight.
+    private void ReplyResume(Run run, Visitor seat) {
+        seat.Stage = run.Stage;
+        ReplyDoor(seat.Peer, run.View(0, seat), Resume);
+    }
+
     // Login and room generation are only both valid after the room bootstrap.
     private void ConfirmChallengeVisit(ServerPlayerData peer) {
         if (peer.CurrentScene.Contains("#retired.") && RunOf(peer.AuthKey) is { } run)
-            ReplyDoor(peer, run.View(0, run.Party[peer.AuthKey]), Resume);
+            ReplyResume(run, run.Party[peer.AuthKey]);
         if (peer.ClosedChallenge is { } closed && peer.CurrentScene.Contains("#expired.")) {
             peer.ClosedChallenge = null;
             ReplyDoor(peer, closed, Closed);
@@ -192,7 +217,9 @@ internal abstract partial class ServerManager {
         if (!victory && run.Tier != 0) FailPantheon(run.Tier);
         foreach (var (member, seat) in run.Party) {
             if (seat.Admitted) QueueGodhomeReturn(member, run.Name, Foyer(run.Tier), seat.Peer, seat.Rejoining);
-            if (seat.Peer != null && (!seat.Admitted || seat.Rejoining)) {
+            // An admitted Knight can still be loading the next fight (or
+            // its correction) when the leader finishes or loses the run.
+            if (seat.Peer != null && (!seat.Admitted || seat.Rejoining || seat.Peer.CurrentScene != run.Room)) {
                 var ticket = run.View(0, seat);
                 seat.Peer.ClosedChallenge = ticket;
                 // An accepted Knight in the foyer may already be loading. Closing
@@ -234,6 +261,9 @@ internal abstract partial class ServerManager {
         seat.Rejoining = true;
         seat.Stage = run.Stage;
         save.SaveData[GodhomeDoor.Index] = run.View(0, seat).Bytes(Resume, peer.Gifts.Login, default);
-        OfferGodhomeReturn(peer.AuthKey, save, run.Room, seat.Revive);
+        var dead = !seat.Revive && _arenaLives.TryGetValue(run.Room, out var roster) && roster.Eliminated(peer.AuthKey);
+        var state = new EncounterReturn(run.Route[run.Stage], dead ? ReturnKind.GodhomeFallen : ReturnKind.Godhome,
+            0, 0, seat.ReturnVitals);
+        save.SaveData[EncounterReturn.Index] = state.Bytes();
     }
 }

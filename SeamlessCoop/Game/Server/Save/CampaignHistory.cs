@@ -85,7 +85,9 @@ internal static class CampaignHistory {
     internal static JObject Document(string text, int slot) {
         if (text == null) return null;
         try {
-            var document = JObject.Parse(text);
+            // The canonical file is a single line. We retain the original text,
+            // never a per-token source location on every scene or member item.
+            var document = JObject.Parse(text, new JsonLoadSettings { LineInfoHandling = LineInfoHandling.Ignore });
             if (!HasSaveData(document["Native"]) || !HasSaveData(document["World"]) ||
                 document["Members"] is not JObject members || members["playerSaveData"] is not JObject players ||
                 players.Properties().Any(player => !HasSaveData(player.Value))) {
@@ -111,21 +113,138 @@ internal static class CampaignHistory {
         }
     }
 
+    // Native saves always serialize these fields, even at the opening. A
+    // syntactically valid empty object would otherwise load constructor defaults.
+    // A new guest's sparse member record is legitimate and is not a native save.
+    internal static bool HasHostImage(JObject document) =>
+        document?["Native"]?["playerData"] is JObject data &&
+        data["playTime"] is JValue { Value: double and >= 0 and <= float.MaxValue or long and >= 0 } &&
+        data["maxHealthBase"] is JValue { Value: long and > 0 and <= int.MaxValue } &&
+        data["geo"]?.Type == JTokenType.Integer && data["mapZone"] is JValue { Type: JTokenType.Integer or JTokenType.String } &&
+        document["World"]["playerData"].HasValues &&
+        document["CampaignOwner"] is JValue { Type: JTokenType.String } owner &&
+        document["Members"]["playerSaveData"][(string) owner]?["playerData"]?.HasValues == true;
+
     // Keep the last committed bytes and summaries, never the mutable live character objects.
     // A single rescue point covers every affected character and the matching world.
     internal sealed class Commit {
         internal readonly string Text;
         private readonly Dictionary<string, CharacterSummary> _members;
+        private readonly CharacterSummary _native;
+        private readonly int? _paidNail;
+        private readonly string _owner;
+        private readonly Guid _id;
 
         internal Commit(string text, JObject document) {
             Text = text;
+            var native = (JObject) document["Native"]["playerData"];
+            _native = CharacterSummary.From(native);
+            _owner = (string) document["CampaignOwner"];
+            Guid.TryParse((string) document["CampaignId"], out _id);
             _members = ((JObject) document["Members"]["playerSaveData"]).Properties().ToDictionary(
                 p => p.Name, p => CharacterSummary.From((JObject) p.Value["playerData"]), StringComparer.Ordinal);
+            if (document["Members"]["fixedLootV1"] is JValue { Value: true } && NailGrade(native) != null)
+                _paidNail = NailGrade(document["Members"]["playerSaveData"][_owner]?["playerData"]);
+        }
+
+        // A native upgrade can precede the smith debit. Bootstrap restores the
+        // owner's committed pair, and the member check below still forbids any
+        // loss of a paid grade. Keep the raw summary for the rescue snapshot.
+        private static int? NailGrade(JToken data) =>
+            data?["nailSmithUpgrades"] is JValue { Value: long grade } && grade is >= 0 and <= 4 &&
+            data["nailDamage"] is JValue { Value: long damage } && damage == 5 + grade * 4 ? (int) grade : null;
+
+        private bool RetainsHost(Commit before) {
+            var restoring = before._paidNail < before._native.NailUpgrades && _paidNail == _native.NailUpgrades;
+            return _native.RetainsPermanent(before._native, restoring);
+        }
+
+        // Only the recipient's approved fields and authored pickup receipts
+        // may update a prior record. Preserve even unknown fields from the file.
+        internal Commit WithMatch(int slot, Guid campaign, string member, Dictionary<ushort, byte[]> personal,
+            MatchProgress plan, JsonSerializer serializer, out ModSaveFile.SaveData pending) =>
+            WithPersonal(slot, campaign, member, personal, plan.Changes, serializer, out pending);
+
+        internal Commit WithPersonal(int slot, Guid campaign, string member, Dictionary<ushort, byte[]> personal,
+            Dictionary<ushort, byte[]> changes, JsonSerializer serializer, out ModSaveFile.SaveData pending) {
+            pending = null;
+            var doc = Document(Text, slot);
+            if (doc == null || !Guid.TryParse((string)doc["CampaignId"], out var id) || id != campaign) return null;
+            var players = (JObject)doc["Members"]["playerSaveData"];
+            if (players[member] is not JObject target) {
+                // A first admission can precede the next ordinary campaign save.
+                target = JObject.FromObject(Util.EncodeUtil.ConvertFromServerSaveData(personal), serializer);
+                players[member] = target;
+            }
+            var saved = (JObject)target["playerData"];
+            var claims = target["sceneData"]["persistentBoolItems"] as JArray;
+            changes = MatchProgress.Checkpoint(personal, changes, field => (bool?)saved[field] == true,
+                key => claims?.Any(item => (string)item["sceneName"] == key.SceneName &&
+                    (string)item["id"] == key.Id && (bool?)item["activated"] == true) == true);
+            if (changes == null) return null;
+            var approved = Util.EncodeUtil.ConvertFromServerSaveData(changes);
+            var delta = JObject.FromObject(approved, serializer);
+            void ApplyTo(JObject image) {
+                var fields = (JObject)image["playerData"];
+                foreach (var entry in ((JObject)delta["playerData"]).Properties())
+                    fields[entry.Name] = entry.Value.DeepClone();
+
+                var scene = (JObject)image["sceneData"];
+                if (approved.SceneData.PersistentIntData.Count != 0) {
+                    var items = (JArray)(scene["persistentIntItems"] ??= new JArray());
+                    foreach (var claim in approved.SceneData.PersistentIntData) {
+                        var existing = items.FirstOrDefault(item => (string)item["id"] == claim.Id &&
+                            (string)item["sceneName"] == claim.SceneName);
+                        if (existing != null) existing["value"] = claim.Value;
+                        else items.Add(JObject.FromObject(claim, serializer));
+                    }
+                }
+                if (approved.SceneData.PersistentBoolData.Count != 0) {
+                    var items = (JArray)(scene["persistentBoolItems"] ??= new JArray());
+                    foreach (var claim in approved.SceneData.PersistentBoolData) {
+                        var existing = items.FirstOrDefault(item => (string)item["id"] == claim.Id &&
+                            (string)item["sceneName"] == claim.SceneName);
+                        if (existing != null) existing["activated"] = true;
+                        else items.Add(JObject.FromObject(claim, serializer));
+                    }
+                }
+            }
+            ApplyTo(target);
+            if ((string)doc["CampaignOwner"] == member) {
+                // Several matches may succeed before the next native game
+                // save. Replaying only the latest would lose earlier gains.
+                if (doc[nameof(CampaignSave.PendingOwnerMatch)] is JObject prior) {
+                    ApplyTo(prior);
+                    pending = prior.ToObject<ModSaveFile.SaveData>(serializer);
+                } else {
+                    pending = approved;
+                    doc[nameof(CampaignSave.PendingOwnerMatch)] = delta;
+                }
+            }
+            return new Commit(doc.ToString(Formatting.None), doc);
+        }
+
+        // Full automatic saves may advance an existing campaign, never replace
+        // it with another roster or a freshly reset Knight. Explicit recovery
+        // instead uses Preview.Restore, with its own review and undo point.
+        internal static Commit Prepare(string text, int slot, Guid campaign, Commit previous) {
+            var doc = Document(text, slot);
+            if (!HasHostImage(doc) || !OwnedBy(doc, (string) doc["CampaignOwner"]))
+                throw new InvalidDataException("Incomplete campaign snapshot");
+            var next = new Commit(text, doc);
+            if (next._id != campaign || previous != null &&
+                (previous._id != campaign || previous._owner != next._owner ||
+                 !next.RetainsHost(previous) ||
+                 previous._members.Any(p => !next._members.TryGetValue(p.Key, out var member) ||
+                     !member.RetainsPermanent(p.Value))))
+                throw new InvalidDataException("Campaign identity or permanent progression changed");
+            return next;
         }
 
         internal bool LostProgressSince(Commit previous) =>
-            previous != null && previous._members.Any(p => !_members.TryGetValue(p.Key, out var next) ||
-                CharacterSummary.LostProgress(p.Value, next));
+            previous != null && (CharacterSummary.LostProgress(previous._native, _native) ||
+                previous._members.Any(p => !_members.TryGetValue(p.Key, out var next) ||
+                    CharacterSummary.LostProgress(p.Value, next)));
     }
 
     // Keep the reviewed generation intact until confirmation. The path must come

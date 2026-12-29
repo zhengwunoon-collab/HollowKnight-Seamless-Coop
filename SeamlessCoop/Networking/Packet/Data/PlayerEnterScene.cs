@@ -74,6 +74,7 @@ internal class ClientPlayerEnterScene : GenericClientData {
 
 internal sealed class RoomPlayerEnter : ClientPlayerEnterScene {
     public uint Visit { get; set; }
+    internal long SourceFrame;
 
     public override void WriteData(IPacket packet) {
         base.WriteData(packet);

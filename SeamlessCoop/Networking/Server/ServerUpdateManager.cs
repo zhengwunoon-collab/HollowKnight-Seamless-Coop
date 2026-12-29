@@ -31,6 +31,33 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
         }
     }
 
+    // A client can ACK an update while it is still assembling ServerInfo, before
+    // its main thread has registered the session handlers. The first v25 visit
+    // proves those handlers are installed. Keep only changes to the login list.
+    private Dictionary<ushort, (string Name, bool? Timeout)> _loginChanges;
+    private uint _loginRevision;
+
+    internal void BeginLoginRoster(uint revision) {
+        lock (Lock) {
+            _loginRevision = revision;
+            _loginChanges = new();
+        }
+    }
+
+    internal void CompleteLoginRoster(uint revision, int count, int bonus) {
+        lock (Lock) {
+            if (_loginChanges == null) return;
+            var changes = _loginChanges;
+            _loginChanges = null;
+            foreach (var (id, change) in changes) {
+                if (change.Timeout is bool timeout) AddPlayerDisconnectData(id, change.Name, timeout);
+                else AddPlayerConnectData(id, change.Name);
+            }
+            if (_loginRevision != revision)
+                SetPopulation(new SessionPopulation { Count = count, Revision = revision, BossBonus = bonus });
+        }
+    }
+
     internal void SetPopulation(SessionPopulation population) {
         lock (Lock) CurrentUpdatePacket.SetSendingPacketData(ClientUpdatePacketId.SessionPopulation, population);
     }
@@ -180,6 +207,10 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// <param name="username">The username of the player connecting.</param>
     public void AddPlayerConnectData(ushort id, string username) {
         lock (Lock) {
+            if (_loginChanges != null) {
+                _loginChanges[id] = (username, null);
+                return;
+            }
             var playerConnect = FindOrCreatePacketData<PlayerConnect>(id, ClientUpdatePacketId.PlayerConnect);
             playerConnect.Id = id;
             playerConnect.Username = username;
@@ -194,6 +225,12 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// <param name="timedOut">Whether the player timed out or disconnected normally.</param>
     public void AddPlayerDisconnectData(ushort id, string username, bool timedOut = false) {
         lock (Lock) {
+            CancelRoomEntry(id);
+            if (_loginChanges != null) {
+                // A peer who came and went during login was never in the snapshot.
+                if (!_loginChanges.Remove(id)) _loginChanges[id] = (username, timedOut);
+                return;
+            }
             var playerDisconnect =
                 FindOrCreatePacketData<ClientPlayerDisconnect>(id, ClientUpdatePacketId.PlayerDisconnect);
             playerDisconnect.Id = id;
@@ -259,6 +296,10 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
         lock (Lock) {
             Room = room;
             SpawnLives = lives ?? new Dictionary<ushort, SpawnLife>();
+            // The new recipient baseline supersedes pending entries for the old room.
+            if (room.Lease != 0 && !transfer &&
+                CurrentUpdatePacket.TryGetSendingPacketData(ClientUpdatePacketId.RoomPlayerEnter, out var entries))
+                ((RawPacketDataCollection) entries).DataInstances.Clear();
             ClientPlayerAlreadyInScene alreadyInScene = room.Lease == 0
                 ? new ClientPlayerAlreadyInScene()
                 : new RoomBootstrap { Recipient = recipient, Room = room, Transfer = transfer, Spawns = new SpawnBaseline { Room = room, Lives = SpawnLives }, Encounter = encounter == null ? null : encounter with { Room = room } };
@@ -292,9 +333,22 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// <param name="sceneName">The name of the scene that the player left.</param>
     public void AddPlayerLeaveSceneData(ushort id, string sceneName) {
         lock (Lock) {
+            CancelRoomEntry(id);
             var playerLeaveScene = FindOrCreatePacketData<ClientPlayerLeaveScene>(id, ClientUpdatePacketId.PlayerLeaveScene);
             playerLeaveScene.Id = id;
             playerLeaveScene.SceneName = sceneName;
+        }
+    }
+
+    // Leave is decoded before both forms of entry. A pending entry in this
+    // unsent frame must not recreate a player after the server removed them.
+    private void CancelRoomEntry(ushort id) {
+        if (CurrentUpdatePacket.TryGetSendingPacketData(ClientUpdatePacketId.RoomPlayerEnter, out var entries)) {
+            ((RawPacketDataCollection) entries).DataInstances.RemoveAll(row => ((RoomPlayerEnter) row).Id == id);
+        }
+        if (CurrentUpdatePacket.TryGetSendingPacketData(ClientUpdatePacketId.RoomBootstrap, out var batch)) {
+            foreach (RoomBootstrap snapshot in ((RoomBootstrapBatch) batch).DataInstances)
+                snapshot.PlayerEnterSceneList.RemoveAll(row => row.Id == id);
         }
     }
 
@@ -467,7 +521,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
             var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Scale);
-            entityUpdate.Scale = scale;
+            entityUpdate.Scale.Merge(scale);
         }
     }
         

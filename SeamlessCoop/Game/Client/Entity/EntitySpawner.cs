@@ -92,7 +92,9 @@ internal static class EntitySpawner {
             return SpawnCollectorJarContents(clientObject, clientFsms[0], spawnedType);
         }
 
-        if (spawningType == EntityType.DungDefender) {
+        // Both use Dung Defender's Throw 1 and Erupt Out, with their own large-ball prefab.
+        if (spawningType is EntityType.DungDefender or EntityType.WhiteDefender &&
+            spawnedType is EntityType.LargeDungBall or EntityType.SmallDungBall) {
             return SpawnDungBallObject(clientFsms[0], spawnedType);
         }
 

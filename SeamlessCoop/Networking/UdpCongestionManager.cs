@@ -69,6 +69,7 @@ internal class UdpCongestionManager<TOutgoing, TPacketId>
     /// Whether we have received our first packet from the server.
     /// </summary>
     private bool _firstPacketReceived;
+    private ushort _lastAck;
 
     // SSMP a6602afa UpdateManager / RttTracker (LGPL). Steam already owns ordered
     // delivery, retransmission and congestion. Retain only bounded send timestamps.
@@ -78,6 +79,7 @@ internal class UdpCongestionManager<TOutgoing, TPacketId>
     private readonly bool[] _events = new bool[Window];
     internal SkinBandwidth Skins { get; } = new();
     internal long Datagrams, AckTimeouts, BytesSent;
+    internal int TrackedPackets => _sentQueue.Count;
 
     private void Measure(ushort sequence) {
         var index = sequence % Window;
@@ -173,9 +175,8 @@ internal class UdpCongestionManager<TOutgoing, TPacketId>
             return;
         }
 
-        if (!_firstPacketReceived) {
-            _firstPacketReceived = true;
-        }
+        _firstPacketReceived = true;
+        _lastAck = packet.Ack;
 
         // Check the congestion of the latest ack
         CheckCongestion(packet.Ack);
@@ -321,21 +322,19 @@ internal class UdpCongestionManager<TOutgoing, TPacketId>
         foreach (var seqSentPacketPair in _sentQueue) {
             var sentPacket = seqSentPacketPair.Value;
 
-            // If the packet was not marked as lost already and the stopwatch has elapsed the maximum expected
-            // round trip time, we resend the reliable data
-            if (!sentPacket.Lost && sentPacket.Stopwatch.ElapsedMilliseconds > MaximumExpectedRtt) {
-                sentPacket.Lost = true;
+            // Requeue the reliable part exactly once. A delayed ACK still
+            // needs its stopwatch, but never the old packet's payload.
+            if (sentPacket.Packet != null && sentPacket.Stopwatch.ElapsedMilliseconds > MaximumExpectedRtt) {
                 AckTimeouts++;
-
-                // Check if this packet contained information that needed to be reliable
-                // and if so, resend the data by adding it to the current packet
-                if (sentPacket.Packet.ContainsReliableData) {
-                    // Logger.Debug(
-                    //     $"Packet ack of seq: {seqSentPacketPair.Key} with reliable data exceeded maximum RTT, assuming lost, resending data");
-
-                    _udpUpdateManager.ResendReliableData(sentPacket.Packet);
-                }
+                if (sentPacket.Packet.ContainsReliableData) _udpUpdateManager.ResendReliableData(sentPacket.Packet);
+                sentPacket.Packet = null;
             }
+
+            // After delivery resumes, retire losses beyond the peer's ACK
+            // bitmap instead of scanning them on every send until wrap.
+            if (sentPacket.Packet == null && _firstPacketReceived &&
+                unchecked((ushort)(_lastAck - seqSentPacketPair.Key)) is > UdpUpdateManager.AckSize and < 32768)
+                _sentQueue.TryRemove(seqSentPacketPair.Key, out _);
         }
 
         // Now we add our new sequence number into the queue with a running stopwatch
@@ -363,9 +362,4 @@ internal class SentPacket<TPacket, TPacketId>
     /// The stopwatch keeping track of the time it takes for the packet to get acknowledged.
     /// </summary>
     public Stopwatch Stopwatch { get; set; }
-
-    /// <summary>
-    /// Whether the sent packet was marked as lost because it took too long to get an acknowledgement.
-    /// </summary>
-    public bool Lost { get; set; }
 }

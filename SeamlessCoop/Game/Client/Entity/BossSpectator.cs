@@ -25,6 +25,7 @@ internal sealed partial class BossSpectator {
     private CombatArea _area;
     private PlayMakerFSM _battle;
     private PlayMakerFSM _localIntro;
+    private PlayMakerFSM _sentinelScene;
     private PlayMakerFSM _combat;
     private bool _hornetKilled;
     private PlayMakerFSM _wounded;
@@ -180,6 +181,11 @@ internal sealed partial class BossSpectator {
     // The replica can dispatch the native close through a different FSM
     // instance. Guard the receiving gates as well as the original sender.
     internal bool DeferGate(HutongGames.PlayMaker.Fsm fsm, FsmEvent evt, FsmEventData data) {
+        // Refight Wake broadcasts WAKE as well as BG CLOSE. The former raises
+        // separate solid walls and a camera lock in the main scene. Preserve
+        // the local Knight's own Point cutscene before combat admission.
+        if (evt.Name == "WAKE" && _sentinelScene && fsm == _sentinelScene.Fsm &&
+            !_client.UpdateManager.Admitted && (!_localIntro || _localIntro.ActiveStateName != "Point")) return true;
         // Only a live participant in this attempt may wake an automatic fight.
         if (_rematch != null && _combat && fsm == _combat.Fsm &&
             (evt.Name == "ATTACK" && _combat.ActiveStateName == "Hero Range?" ||
@@ -346,6 +352,7 @@ internal sealed partial class BossSpectator {
         // A main room must only reset its captured actors. Never unload its
         // gameplay scene, even when a late snapshot arrived before binding.
         if (_rematch == null && content == UnityEngine.SceneManagement.SceneManager.GetActiveScene()) return;
+        if (_sentinelScene && _sentinelScene.ActiveStateName == "Active") _sentinelScene.SendEvent("BATTLE END");
         _battle = null;
         _localIntro = null;
         _combat = null;
@@ -492,6 +499,7 @@ internal sealed partial class BossSpectator {
             var mainFsms = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects()
                 .SelectMany(root => root.GetComponentsInChildren<PlayMakerFSM>(true)).ToArray();
             _openGates = mainFsms.Where(fsm => fsm.FsmName == "BG Control").ToArray();
+            if (Sentinel) _sentinelScene = mainFsms.FirstOrDefault(fsm => fsm.name == "Battle Scene" && fsm.FsmName == "FSM");
             var region = _localIntro ? _localIntro.GetComponent<Collider2D>() :
                 fsms.FirstOrDefault(fsm => fsm.name == "Refight Range")?.GetComponent<Collider2D>();
             _area = new CombatArea(region, _openGates, _combat.transform.position);
@@ -571,6 +579,8 @@ internal sealed partial class BossSpectator {
 
     private void AdmitInside() {
         _client.UpdateManager.AdmitToArena();
+        if (_sentinelScene && _sentinelScene.ActiveStateName == "Inactive" && _client.UpdateManager.Admitted)
+            _sentinelScene.SendEvent("WAKE");
         if (_deferredClose != null) {
             _deferredClose.OnEnter();
             _deferredClose = null;
@@ -808,6 +818,7 @@ internal sealed partial class BossSpectator {
         _trialEntered = false;
         _content = default;
         _localIntro = null;
+        _sentinelScene = null;
         _combat = null;
         ClearSanctum();
         _hornetKilled = false;
@@ -985,7 +996,7 @@ internal sealed partial class BossSpectator {
     // Try each connection once until a replacement actually renders.
     private readonly HashSet<ClientPlayerData> _lostViews = new();
 
-    private bool CanWatch(ClientPlayerData player) => player.IsInLocalScene
+    internal bool CanWatch(ClientPlayerData player) => player.IsInLocalScene
         ? player.LiveBody : !_lostViews.Contains(player) && ObservationClient.Instance?.Available == true;
 
     internal bool Watch(ClientPlayerData player) {

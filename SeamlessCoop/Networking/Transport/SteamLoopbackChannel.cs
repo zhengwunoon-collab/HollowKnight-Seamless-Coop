@@ -10,6 +10,7 @@ internal class SteamLoopbackChannel {
     private static SteamLoopbackChannel? _instance;
     private SteamEncryptedTransportServer? _server;
     private SteamEncryptedTransport? _client;
+    private bool _opening;
 
     private SteamLoopbackChannel() {
     }
@@ -43,19 +44,26 @@ internal class SteamLoopbackChannel {
     public void RegisterClient(SteamEncryptedTransport client) {
         lock (Lock) {
             _client = client;
+            _opening = true;
         }
     }
 
-    public void UnregisterClient() {
+    public void UnregisterClient(SteamEncryptedTransport client) {
         lock (Lock) {
+            if (_client != client) return;
             _client = null;
+            _opening = false;
         }
     }
 
-    public void SendToServer(byte[] data, int offset, int length) {
+    public void SendToServer(SteamEncryptedTransport client, byte[] data, int offset, int length) {
         SteamEncryptedTransportServer? srv;
+        bool opening;
         lock (Lock) {
+            if (_client != client) return;
             srv = _server;
+            opening = _opening;
+            if (srv != null) _opening = false;
         }
         if (srv == null) {
             Logger.Debug("Steam Loopback: Server not registered, dropping packet");
@@ -64,7 +72,7 @@ internal class SteamLoopbackChannel {
         var copy = new byte[length];
         try {
             Array.Copy(data, offset, copy, 0, length);
-            srv.ReceiveLoopbackPacket(copy, length);
+            srv.ReceiveLoopbackPacket(copy, length, opening);
         } catch (Exception e) {
             Logger.Error($"Steam Loopback: Error sending to server: {e}");
         }

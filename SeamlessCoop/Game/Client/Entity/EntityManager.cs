@@ -84,7 +84,7 @@ internal class EntityManager {
         var players = playerManager.Players;
         Shades = new SharedShades(netClient, this, players);
         Decisions = new StoryChoice(netClient, this);
-        Boss = new BossSpectator(netClient, players, () => LocalPeer, () => Arena, keybinds);
+        Boss = new BossSpectator(netClient, players, () => LocalPeer, () => Arena, keybinds) { Party = Shades.Gifts };
         _targets = new OrdinaryTargets(this, players);
         _entities = new Dictionary<ushort, Entity>();
         _receivedUpdates = new Queue<(BaseEntityUpdate, bool, bool)>();
@@ -287,9 +287,21 @@ internal class EntityManager {
             ObservationClient.Instance?.Partners.ClothEmerged(state.Fsm.FsmComponent);
         if (state.Name == "Charm?" && state.Fsm.Name == "Shiny Control")
             Shades.Purchase.PrepareReturn(state.Fsm.FsmComponent);
+        if (state.Name == "Get King" && state.Fsm.Name == "Shiny Control" &&
+            state.Fsm.GameObject.scene.name == "White_Palace_09" && PlayerData.instance.royalCharmState is 2 or 3 or 4) {
+            // A matched Palace half is not a Palace clear. Preserve the native
+            // bench, receipt and ending here. Msg Control's King switch handles
+            // only state 0 or 1 and would otherwise wait forever for a duplicate.
+            foreach (var action in state.Actions) {
+                if (action is CreateObject or SetFsmBool) action.Enabled = false;
+            }
+            var next = state.Transitions.First(t => t.EventName == "FINISHED");
+            next.ToState = "Hero Up";
+            next.ToFsmState = state.Fsm.GetState("Hero Up");
+        }
         if (state.Name == "Offer Type" && Shades.Purchase.FinishOffer(state.Fsm.FsmComponent)) return;
         if (state.Name is "Spark 2" or "Take Control" or "Yes" or "Box Up" && Decisions.Intercept(state)) return;
-        if (TramWaits.FinishExpiredPrompt(state)) return;
+        if (TramWaits.Intercept(state)) return;
         TramWaits.Enter(state);
         TrackDreamDialogue(state.Fsm, state.Name);
         if (state.Name == "Box Up" && state.Fsm.Name is "Box Open" or "Box Open YN" or "Box Open Dream" &&
@@ -357,14 +369,7 @@ internal class EntityManager {
                     if (IsSceneHost) old.Health.InitializeHost();
                     continue;
                 }
-                _targets.Unbind(old);
-                old.Destroy();
-                foreach (var obj in new[] { old.Object.Host, old.Object.Client }) {
-                    if (!obj) continue;
-                    obj.SetActive(false);
-                    Object.Destroy(obj);
-                }
-                _entities.Remove(id);
+                RetireActor(old);
             }
             Logger.Info($"[T18] scene={UnityEngine.SceneManagement.SceneManager.GetActiveScene().name} id={id} epoch={pair.Value.Epoch} suppressed={pair.Value.Dead}");
             if (pair.Value.Dead) continue;
@@ -376,6 +381,26 @@ internal class EntityManager {
             }
         }
         if (!initial) CheckReceivedUpdates();
+    }
+
+    private void RetireActor(Entity actor) {
+        _targets.Unbind(actor);
+        actor.Destroy();
+        foreach (var obj in new[] { actor.Object.Host, actor.Object.Client }) {
+            if (!obj) continue;
+            obj.SetActive(false);
+            Object.Destroy(obj);
+        }
+        _entities.Remove(actor.Id);
+    }
+
+    internal void RestoreWaitingBattle(PersistentItemKey key) {
+        if (!_netClient.UpdateManager.BossRetry || !Boss.RestoreWaitingBattle(key)) return;
+        foreach (var id in Boss.Members) {
+            EntityProcessor.LocalSlots.Add(id);
+            if (_entities.TryGetValue(id, out var actor)) RetireActor(actor);
+        }
+        Boss.Members.Clear();
     }
 
     private bool AwaitIncarnation(BaseEntityUpdate update, bool baseline, bool loadingHistory = false) {
@@ -562,7 +587,15 @@ internal class EntityManager {
         if (Arena == null) orig(action);
         else Arena.SendClose(orig, action);
         if (action.sendEvent.Value == "DREAM WAKE" && action.Fsm.Name == "Dream Return" &&
-            action.State.Name == "Get Up") Boss.DeliverDreamWake();
+            action.State.Name == "Get Up") {
+            Boss.DeliverDreamWake();
+            // Prostrate normally owns animation through Get Up. If the door
+            // reclaimed it, Idle can replace Prostrate Rise before its native
+            // FINISHED event. Keep the wake, Save and Regain Control intact.
+            var hero = HeroController.instance;
+            if (hero && action.Fsm.GameObject == hero.gameObject && action.Fsm.ActiveState == action.State)
+                hero.StopAnimationControl();
+        }
         // A late entrant can find the key on the permanent corpse even
         // while the first party is still behind the hatch. Only the host
         // can release it, after terminal health and an actual personal claim.
@@ -627,6 +660,7 @@ internal class EntityManager {
 
     private void OnGateEvent(On.HutongGames.PlayMaker.Fsm.orig_ProcessEvent orig, HutongGames.PlayMaker.Fsm fsm,
         HutongGames.PlayMaker.FsmEvent evt, HutongGames.PlayMaker.FsmEventData data) {
+        if (evt?.Name == "FINISHED" && TramWaits.DeferStation(fsm)) return;
         if (!IsSceneHost && Boss.ReplicaOrdealEvent(fsm, evt?.Name)) return;
         if (evt?.Name == "GHOST DEAD" && DissipateUnstartedXeroSword(fsm, evt)) return;
         if (evt == null || !Boss.DeferGate(fsm, evt, data) && Arena?.DeferGate(fsm, evt) != true) orig(fsm, evt, data);
@@ -1299,6 +1333,8 @@ internal class EntityManager {
             .Distinct();
 
         var replacements = lateLoad ? Boss.ReplacementSlots(scene) : null;
+        var clearedBattle = _netClient.UpdateManager.BossRetry &&
+            SaveDataMapping.BattleCleared(SaveDataMapping.BattleKey(global::GameManager.GetBaseSceneName(scene.name)));
         foreach (var obj in objectsToCheck) {
             new EntityProcessor {
                 GameObject = obj,
@@ -1306,6 +1342,7 @@ internal class EntityManager {
                 IsSceneHostDetermined = IsSceneHostDetermined,
                 SpawnedId = _spawns.Binding(obj),
                 ReplacementIds = replacements,
+                ClearedBattle = clearedBattle,
                 LateLoad = lateLoad
             }.Process();
         }

@@ -194,6 +194,8 @@ internal sealed partial class PartnerTools {
             return;
         }
         if (!gm.IsInSceneTransition) {
+            if (Tent && !pd.gotCharm_40 && manager.IsSceneHostDetermined && manager.Shades.Purchase.MixedQuests)
+                CollectGrimmchild(manager, hero, pd);
             UpdatePets(hero);
             if (manager.IsSceneHostDetermined && manager.IsSceneHost)
                 manager.Hazards.Update(manager.LocalRoom, players, _send);

@@ -191,6 +191,7 @@ internal class Entity {
     /// Used to check whether state/variables change and to update the server accordingly.
     /// </summary>
     private readonly List<FsmSnapshot> _fsmSnapshots;
+    private EntityHostFsmData _emptyDelta;
 
     // iTween.Awake consumes a launch addressed to that exact GameObject.
     // A pooled actor can already be moving when a late peer registers it.
@@ -864,8 +865,11 @@ internal class Entity {
                 // A transfer must observe the fired clock and its cue in the same reliable update.
                 var index = (byte)hookedEntityAction.FsmIndex;
                 var fsm = _fsms.Host[index];
-                var data = new EntityHostFsmData { CurrentState = (byte)Array.IndexOf(fsm.FsmStates, fsm.Fsm.ActiveState) };
-                data.Types.Add(EntityHostFsmData.Type.State);
+                var data = new EntityHostFsmData();
+                if (!NativeWaitSnapshot.TryCaptureState(fsm.FsmStates, fsm.Fsm.ActiveState, data)) {
+                    _netClient.UpdateManager.AddEntityData(Id, networkData);
+                    return;
+                }
                 _fsmSnapshots[index].Waits.Capture(fsm, data);
                 _netClient.UpdateManager.AddEntityHostFsmData(Id, index, data, networkData);
             } else {
@@ -954,44 +958,11 @@ internal class Entity {
             );
         }
 
-        const float epsilon = 0.0001f;
-
         var newScale = _hasParent ? transform.localScale : transform.lossyScale;
         if (newScale != _lastScale) {
-            var scaleData = new EntityUpdate.ScaleData {
-                origin = true
-            };
-
-            if (newScale.x != _lastScale.x) {
-                scaleData.x = true;
-                scaleData.xScale = newScale.x;
-
-                if (System.Math.Abs(newScale.x - _lastScale.x * -1) < epsilon) {
-                    scaleData.xFlipped = true;
-                }
-            }
-            
-            if (newScale.y != _lastScale.y) {
-                scaleData.y = true;
-                scaleData.yScale = newScale.y;
-
-                if (System.Math.Abs(newScale.y - _lastScale.y * -1) < epsilon) {
-                    scaleData.yFlipped = true;
-                }
-            }
-            
-            if (newScale.z != _lastScale.z) {
-                scaleData.z = true;
-                scaleData.zScale = newScale.z;
-
-                if (System.Math.Abs(newScale.z - _lastScale.z * -1) < epsilon) {
-                    scaleData.zFlipped = true;
-                }
-            }
-
-            _netClient.UpdateManager.UpdateEntityScale(Id, scaleData);
-            
-            _lastScale = newScale;
+            var delta = EntityUpdate.ScaleData.Delta((_lastScale.x, _lastScale.y, _lastScale.z),
+                (newScale.x, newScale.y, newScale.z));
+            if (_netClient.UpdateManager.UpdateEntityScale(Id, delta)) _lastScale = newScale;
         }
 
         var newActive = _hasParent ? Object.Host.activeSelf : Object.Host.activeInHierarchy;
@@ -1006,20 +977,33 @@ internal class Entity {
             );
         }
 
+        if (_fsms.Host.Count > byte.MaxValue) {
+            _netClient.UpdateManager.InvalidSample("pose-fsm");
+            return;
+        }
         for (byte fsmIndex = 0; fsmIndex < _fsms.Host.Count; fsmIndex++) {
             var fsm = _fsms.Host[fsmIndex];
             var snapshot = _fsmSnapshots[fsmIndex];
 
-            var data = new EntityHostFsmData();
-
             var lastStateName = snapshot.CurrentState;
-            if (fsm.ActiveStateName != lastStateName) {
-                snapshot.CurrentState = fsm.ActiveStateName;
-
-                data.Types.Add(EntityHostFsmData.Type.State);
-                data.CurrentState = (byte) Array.IndexOf(fsm.FsmStates, fsm.Fsm.ActiveState);
+            // The index and the number of values both have to fit in one byte.
+            var vars = fsm.FsmVariables;
+            if (vars.FloatVariables.Length > byte.MaxValue || snapshot.Ints.Length > byte.MaxValue ||
+                vars.BoolVariables.Length > byte.MaxValue || vars.StringVariables.Length > byte.MaxValue ||
+                vars.Vector2Variables.Length > byte.MaxValue || vars.Vector3Variables.Length > byte.MaxValue) {
+                _netClient.UpdateManager.InvalidSample("pose-fsm");
+                continue;
+            }
+            // The empty pass is common. Only reuse a delta which has never
+            // been handed to the network, including retransmission history.
+            var data = _emptyDelta ?? new EntityHostFsmData();
+            _emptyDelta = null;
+            if (fsm.ActiveStateName != lastStateName || snapshot.Resample) {
+                snapshot.CurrentState = NativeWaitSnapshot.TryCaptureState(fsm.FsmStates, fsm.Fsm.ActiveState, data)
+                    ? fsm.ActiveStateName : null;
                 
-                Logger.Debug($"Entity ({Id}, {Type}) host changed states: {lastStateName}, {fsm.ActiveStateName}");
+                if (fsm.ActiveStateName != lastStateName)
+                    Logger.Debug($"Entity ({Id}, {Type}) host changed states: {lastStateName}, {fsm.ActiveStateName}");
             }
 
             // Define a method that allows generalization of checking for changes in all FSM variables
@@ -1040,7 +1024,7 @@ internal class Entity {
                     }
 
                     var value = fsmVarValue.Invoke(fsmVar);
-                    if (!value.Equals(snapshotVar)) {
+                    if (value != null && (snapshot.Resample || !value.Equals(snapshotVar))) {
                         // Update the value in the snapshot since it changed
                         snapshotArray[i] = value;
 
@@ -1118,7 +1102,11 @@ internal class Entity {
                 }
             }
             if (data.Types.Count > 0) {
-                _netClient.UpdateManager.AddEntityHostFsmData(Id, fsmIndex, data);
+                // The comparison cache has advanced. Re-sample the complete
+                // current state after rejection, never replay a stale cue.
+                snapshot.Resample = !_netClient.UpdateManager.AddEntityHostFsmData(Id, fsmIndex, data);
+            } else {
+                _emptyDelta = data;
             }
         }
     }
@@ -1435,7 +1423,7 @@ internal class Entity {
         var clientActive = Object.Client.activeSelf;
         // State-bound puppet routines run on MonoBehaviourUtil and outlive SetActive(false).
         Lift?.Follow(null);
-        foreach (var fsm in _fsms.Client) EntityFsmActions.RegisterStateChange(fsm.Fsm, null);
+        RetireReplicaActions();
         if (_detachedParts != null) RestoreDetachedParts(_fsms.Host.First(f => f.FsmName == TargetFsm), true);
         // These are toggled by native ActivateGameObject actions on the
         // existing copy. Promotion resumes the spin without a second entry.
@@ -2149,12 +2137,23 @@ internal class Entity {
         }
     }
 
+    private void RetireReplicaActions() {
+        foreach (var component in _fsms.Client) {
+            // A destroyed Unity wrapper still owns its managed PlayMaker
+            // machine. Its getter reattaches Owner, which OnDestroy cleared.
+            if (component is null) continue;
+            var fsm = component.Fsm;
+            if (!component) fsm.Owner = null;
+            EntityFsmActions.RegisterStateChange(fsm, null);
+        }
+    }
+
     /// <summary>
     /// Destroys the entity.
     /// </summary>
     public void Destroy() {
         RetireReplicaFollowers();
-        foreach (var fsm in _fsms.Client) if (fsm) EntityFsmActions.RegisterStateChange(fsm.Fsm, null);
+        RetireReplicaActions();
         foreach (var type in _hookedTypes) FsmActionHooks.Unregister(type, OnActionEntered);
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
         Unbind(_animator.Host);

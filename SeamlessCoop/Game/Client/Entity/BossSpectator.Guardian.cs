@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Hkmp.Game.Client.Save;
 using Hkmp.Networking.Packet.Data;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -17,6 +18,7 @@ internal sealed partial class BossSpectator {
     internal void BindGuardian(Scene content) {
         if (!_client.UpdateManager.BossRetry) return;
         var main = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        if (SaveDataMapping.BattleCleared(SaveDataMapping.BattleKey(main.name))) return;
         var actors = content.GetRootGameObjects().SelectMany(root =>
             root.GetComponentsInChildren<PlayMakerFSM>(true)).ToArray();
         var battle = actors.FirstOrDefault(f => f.FsmName == "Battle Scene");

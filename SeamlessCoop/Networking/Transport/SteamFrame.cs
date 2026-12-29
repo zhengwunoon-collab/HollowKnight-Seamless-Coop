@@ -8,6 +8,7 @@ namespace Hkmp.Networking.Transport;
 internal static class SteamFrame {
     internal const int Header = 8 + 16;
     internal const int MaxSize = Header + 1200;
+    internal const int BatchSize = 64;
     internal const int QueueLimit = 2 * ConnectionManager.MaxSlicesPerChunk;
 
     // HKMP sends one length-prefixed update at a time, split only at the MTU.
@@ -21,14 +22,13 @@ internal static class SteamFrame {
         return size != 0 && length == System.Math.Min(MaxSize - Header, remaining);
     }
 
-    internal static void Send(ISteamPlatform platform, ulong peer, ulong lobby, Guid connection,
-        byte[] data, int offset, int length, bool reliable) {
+    internal static byte[] Encode(ulong lobby, Guid connection, byte[] data, int offset, int length) {
         if (length < 0 || length > MaxSize - Header) throw new ArgumentOutOfRangeException(nameof(length));
         var packet = new byte[Header + length];
         BinaryPrimitives.WriteUInt64LittleEndian(packet, lobby);
         connection.TryWriteBytes(packet.AsSpan(8));
         Array.Copy(data, offset, packet, Header, length);
-        platform.Send(peer, packet, 0, packet.Length, reliable);
+        return packet;
     }
 
     internal static bool Read(byte[] buffer, int length, ulong lobby, out Guid connection) {

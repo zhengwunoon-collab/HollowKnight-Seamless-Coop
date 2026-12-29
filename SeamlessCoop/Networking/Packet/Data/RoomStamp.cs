@@ -157,7 +157,49 @@ internal sealed class RoomVisit : ServerPlayerEnterScene {
     }
 }
 
+// A roster belongs to the recipient's current visit. Later changes may beat
+// the baseline on UDP. Keep at most one such change per remote seat.
+internal sealed class RoomPresence {
+    private readonly Dictionary<ushort, long> _latest = new();
+    private readonly Dictionary<ushort, RoomPlayerEnter> _pending = new();
+    private long _start = long.MaxValue;
+
+    internal void Reset() {
+        _start = long.MaxValue;
+        _latest.Clear();
+        _pending.Clear();
+    }
+
+    internal bool Enter(RoomPlayerEnter player) {
+        if (_latest.TryGetValue(player.Id, out var previous) && player.SourceFrame < previous) return false;
+        if (_start == long.MaxValue) {
+            _pending[player.Id] = player;
+            _latest[player.Id] = player.SourceFrame;
+            return false;
+        }
+        if (player.SourceFrame < _start) return false;
+        _latest[player.Id] = player.SourceFrame;
+        return true;
+    }
+
+    internal bool Leave(ushort id, long frame) {
+        if (_latest.TryGetValue(id, out var previous) && frame < previous) return false;
+        if (_start != long.MaxValue && frame < _start) return false;
+        _pending.Remove(id);
+        _latest[id] = frame;
+        return _start != long.MaxValue;
+    }
+
+    internal void Begin(RoomBootstrap snapshot) {
+        _start = snapshot.SourceFrame;
+        foreach (var entry in _pending.Values)
+            if (entry.SourceFrame >= _start) snapshot.PlayerEnterSceneList.Add(entry);
+        _pending.Clear();
+    }
+}
+
 internal sealed class RoomBootstrap : ClientPlayerAlreadyInScene {
+    internal long SourceFrame;
     public ushort Recipient { get; set; }
     protected override ClientPlayerEnterScene NewRosterEntry() => new RoomPlayerEnter();
     public RoomStamp Room { get; set; }

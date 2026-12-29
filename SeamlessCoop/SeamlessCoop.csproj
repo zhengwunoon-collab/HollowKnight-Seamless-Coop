@@ -8,7 +8,7 @@
         <AssemblyName>HKMP</AssemblyName>
         <Product>Hollow Knight Seamless Co-op</Product>
         <AssemblyTitle>Hollow Knight Seamless Co-op</AssemblyTitle>
-        <Version>0.5.0-rc.35</Version>
+        <Version>0.5.0-rc.36</Version>
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <AssemblyVersion>0.0.0.0</AssemblyVersion>
         <TargetFramework Condition="'$(HollowKnightUnity6)' != 'true'">net472</TargetFramework>

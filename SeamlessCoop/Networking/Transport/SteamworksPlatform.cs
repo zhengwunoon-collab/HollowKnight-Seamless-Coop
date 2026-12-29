@@ -13,7 +13,6 @@ internal sealed class SteamworksPlatform : ISteamPlatform, IPartyPresence, IStea
     public bool Overlay => Online && SteamUtils.IsOverlayEnabled();
     public SteamTiming Timing { get; private set; } = new();
     private const int Channel = 367520;
-    private const int ReceiveBatchSize = 64;
     internal static bool MatchesOrigin(ulong owner, string current, string previous) {
         string id = owner.ToString();
         return owner != 0 && previous == id && (string.IsNullOrEmpty(current) || current == id);
@@ -21,13 +20,12 @@ internal sealed class SteamworksPlatform : ISteamPlatform, IPartyPresence, IStea
 
     private const string Origin = "seamless_origin";
     private const string LegacyOrigin = "hkmp_origin";
-    private readonly IntPtr[] _messages = new IntPtr[ReceiveBatchSize];
+    private readonly IntPtr[] _messages = new IntPtr[SteamFrame.BatchSize];
     private int _batchCount;
     private int _batchIndex;
     private readonly IntPtr _sendBuffer = Marshal.AllocHGlobal(SteamFrame.MaxSize);
     private readonly object _sendLock = new();
     private readonly object _receiveLock = new();
-    private readonly List<ulong> _failed = new();
     private int _lastSample;
     private int _received;
     private readonly HashSet<ulong> _channels = new();
@@ -87,15 +85,12 @@ internal sealed class SteamworksPlatform : ISteamPlatform, IPartyPresence, IStea
         return identity;
     }
 
-    public void Send(ulong peer, byte[] buffer, int offset, int length, bool reliable) {
-        if (length > SteamFrame.MaxSize) {
-            return;
-        }
+    public SteamSendResult Send(ulong peer, byte[] frame, bool reliable) {
+        int length = frame.Length;
+        if (length > SteamFrame.MaxSize) return SteamSendResult.Failed;
         lock (_sendLock) {
-            if (_disposed) {
-                return;
-            }
-            Marshal.Copy(buffer, offset, _sendBuffer, length);
+            if (_disposed) return SteamSendResult.Failed;
+            Marshal.Copy(frame, 0, _sendBuffer, length);
             try {
                 var identity = Identity(peer);
                 var flags = reliable ? Steamworks.Constants.k_nSteamNetworkingSend_ReliableNoNagle
@@ -104,16 +99,13 @@ internal sealed class SteamworksPlatform : ISteamPlatform, IPartyPresence, IStea
                 if (length == SteamFrame.Header) flags |= Steamworks.Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession;
                 _channels.Add(peer);
                 var result = SteamNetworkingMessages.SendMessageToUser(ref identity, _sendBuffer, (uint) length, flags, Channel);
-                if (result != EResult.k_EResultOK && !_failed.Contains(peer)) {
-                    SteamSession.Trace($"sendError={(int) result}");
-                    _failed.Add(peer);
-                }
+                if (result == EResult.k_EResultOK) return SteamSendResult.Accepted;
+                if (result == EResult.k_EResultLimitExceeded) return SteamSendResult.Full;
+                SteamSession.Trace($"sendError={(int) result}");
             } catch (InvalidOperationException) {
-                if (!_failed.Contains(peer)) {
-                    SteamSession.Trace("sendError=-1");
-                    _failed.Add(peer);
-                }
+                SteamSession.Trace("sendError=-1");
             }
+            return SteamSendResult.Failed;
         }
     }
 
@@ -165,18 +157,11 @@ internal sealed class SteamworksPlatform : ISteamPlatform, IPartyPresence, IStea
     public int Receive(byte[] buffer, out ulong from) {
         from = 0;
         SampleRoute();
-        lock (_sendLock) {
-            if (_failed.Count != 0) {
-                from = _failed[0];
-                _failed.RemoveAt(0);
-                return 0;
-            }
-        }
         lock (_receiveLock) {
-            for (var skipped = 0; !_disposed && skipped < ReceiveBatchSize; skipped++) {
+            for (var skipped = 0; !_disposed && skipped < SteamFrame.BatchSize; skipped++) {
                 if (_batchIndex >= _batchCount) {
                     _batchIndex = 0;
-                    _batchCount = SteamNetworkingMessages.ReceiveMessagesOnChannel(Channel, _messages, ReceiveBatchSize);
+                    _batchCount = SteamNetworkingMessages.ReceiveMessagesOnChannel(Channel, _messages, SteamFrame.BatchSize);
                     if (_batchCount <= 0) {
                         _batchCount = 0;
                         return -1;
@@ -282,7 +267,6 @@ internal sealed class SteamworksPlatform : ISteamPlatform, IPartyPresence, IStea
                 }
             }
             _channels.Clear();
-            _failed.Clear();
         }
         var current = Lobby;
         lock (_receiveLock) {

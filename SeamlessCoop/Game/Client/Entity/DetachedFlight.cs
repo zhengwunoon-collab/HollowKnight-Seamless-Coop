@@ -9,9 +9,10 @@ using UnityEngine;
 
 namespace Hkmp.Game.Client.Entity;
 
-/// <summary>Bootstraps Greenpath's authored needle without replaying the owner's Throw actions.</summary>
+/// <summary>Bootstraps either Hornet's authored needle without replaying the owner's Throw actions.</summary>
 internal sealed class DetachedFlight {
     private const string Needle = "Needle";
+    private const string Tink = "Needle Tink";
     private readonly PlayMakerFSM _host;
     private readonly PlayMakerFSM _replica;
     private readonly Action<EntityNetworkData> _send;
@@ -143,6 +144,23 @@ internal sealed class DetachedFlight {
         fsm.FsmVariables.FindFsmGameObject("Parent").Value = _replica.gameObject;
         fsm.FsmVariables.FindFsmGameObject("Thread").Value = thread;
         fsm.FsmVariables.FindFsmVector3("Return Vector").Value = destination;
+        // Setup looks up Hornet through two parents, writes her Tink slot,
+        // then deactivates the needle. On cold entry neither that hierarchy
+        // nor the deactivation is valid once the flight has started.
+        var slot = _replica.FsmVariables.FindFsmGameObject(Tink);
+        if (!slot.Value) slot.Value = needle.transform.Find(Tink)?.gameObject;
+        var tink = slot.Value;
+        var follow = tink ? tink.LocateMyFSM("Setup and Follow") : null;
+        if (follow) {
+            EntityInitializer.CheckPreProcessFsm(follow);
+            follow.enabled = false;
+            follow.FsmVariables.FindFsmGameObject("Hornet").Value = _replica.gameObject;
+            follow.FsmVariables.FindFsmGameObject(Needle).Value = needle;
+            follow.FsmVariables.FindFsmGameObject("Self").Value = tink;
+            tink.transform.SetParent(null);
+        } else {
+            Logging.Logger.Warn("[Boss] Missing Hornet needle follower during flight restoration");
+        }
         needle.transform.SetParent(null);
         needle.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, 0f, direction));
         // PlayMaker starts on enable. Enter the selected state with the same native
@@ -151,6 +169,20 @@ internal sealed class DetachedFlight {
         needle.SetActive(true);
         var body = needle.GetComponent<Rigidbody2D>();
         body.velocity = velocity;
+        Resume(fsm, state, waits);
+        thread.SetActive(flight != Flight.Return);
+        AlignParts(_replica, needle);
+        if (follow) {
+            tink.transform.SetPositionAndRotation(position, needle.transform.rotation);
+            tink.SetActive(true);
+            Resume(follow, follow.FsmStates.First(s => s.Name == "Follow"), new NativeWaitSnapshot());
+            // Throw enables the parry box until Throw Recover.
+            tink.GetComponent<BoxCollider2D>().enabled = true;
+        }
+        _bootstrapped = true;
+    }
+
+    private static void Resume(PlayMakerFSM fsm, FsmState state, NativeWaitSnapshot waits) {
         waits.Restore(fsm, state, state.Actions);
         var restart = fsm.Fsm.RestartOnEnable;
         try {
@@ -159,19 +191,6 @@ internal sealed class DetachedFlight {
         } finally {
             fsm.Fsm.RestartOnEnable = restart;
         }
-        thread.SetActive(flight != Flight.Return);
-
-        var tink = Part(_replica, "Needle Tink");
-        var follow = tink.LocateMyFSM("Setup and Follow");
-        tink.transform.SetParent(null);
-        AlignParts(_replica, needle);
-        tink.transform.position = position;
-        follow.FsmVariables.FindFsmGameObject("Hornet").Value = _replica.gameObject;
-        follow.FsmVariables.FindFsmGameObject(Needle).Value = needle;
-        follow.FsmVariables.FindFsmGameObject("Self").Value = tink;
-        tink.SetActive(true);
-        follow.SetState("Follow");
-        _bootstrapped = true;
     }
 
     internal bool DeferRetirement(FsmStateAction action) {
@@ -197,7 +216,7 @@ internal sealed class DetachedFlight {
             if (!sprite.enabled && needle.LocateMyFSM("Control").ActiveStateName is "Out" or "Decel" or "Return")
                 sprite.enabled = true;
         }
-        var tink = Part(controller, "Needle Tink");
+        var tink = Part(controller, Tink);
         if (tink && tink.transform.parent == null) tink.transform.localScale = _needleScale;
     }
 
@@ -211,6 +230,8 @@ internal sealed class DetachedFlight {
     private void RetireAfterReturn(GameObject needle) {
         if (needle.activeInHierarchy && needle.LocateMyFSM("Control").ActiveStateName != "Notify") return;
         needle.SetActive(false);
+        var tink = Part(_replica, Tink);
+        if (tink) tink.GetComponent<BoxCollider2D>().enabled = false;
         _bootstrapped = _waitingForReturn = false;
     }
 

@@ -7,6 +7,10 @@ namespace Hkmp.Networking.Packet.Data;
 /// Packet data for when values in the save update.
 /// </summary>
 internal class SaveUpdate : IPacketData {
+    // Native assembly can briefly expose the full count before it resets.
+    internal static bool ValidFragmentCount(string name, int count) =>
+        count >= 0 && count <= (name == "heartPieces" ? 4 : 3);
+
     // Login slice capability. Earlier v25 hosts expect additive journal counters.
     internal const ushort PersonalJournal = ushort.MaxValue - 6;
     internal const ushort MixedQuests = ushort.MaxValue - 7;

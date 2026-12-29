@@ -92,6 +92,28 @@ internal abstract class UpdatePacket<TPacketId> : BasePacket<TPacketId> where TP
         return bytes;
     }
 
+    internal bool OnlyPose {
+        get {
+            if (ShadeCapability || _extra != null || AddonPacketData.Count != 0 ||
+                ResendPacketData.Count != 0 || ResendAddonPacketData.Count != 0) return false;
+            foreach (var data in NormalPacketData.Values) {
+                if (data is PlayerUpdate player) {
+                    if (!Pose(player)) return false;
+                } else if (data is PacketDataCollection<PlayerUpdate> players) {
+                    foreach (var item in players.DataInstances)
+                        if (item is not PlayerUpdate update || !Pose(update)) return false;
+                } else return false;
+            }
+            return true;
+        }
+    }
+
+    private static bool Pose(PlayerUpdate update) {
+        foreach (var type in update.UpdateTypes)
+            if (type is not (PlayerUpdateType.Position or PlayerUpdateType.Scale)) return false;
+        return true;
+    }
+
     internal bool HasPayload => NormalPacketData.Count != 0 || AddonPacketData.Count != 0;
 
     // Optional trailing offer/echo on login slices. Legacy v25 reads exactly its known

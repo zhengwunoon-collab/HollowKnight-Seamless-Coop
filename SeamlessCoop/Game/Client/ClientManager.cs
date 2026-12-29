@@ -57,7 +57,6 @@ internal partial class ClientManager : IClientManager {
     internal void ShowBossBars(bool enabled) {
         _modSettings.ShowBossHealthBars = enabled;
         _entityManager.Boss.Bars.Enabled = enabled;
-        if (!enabled) _entityManager.Boss.Bars.Clear();
     }
 
     /// <summary>
@@ -142,7 +141,7 @@ internal partial class ClientManager : IClientManager {
     /// Keeps track of the last updated scale of the local player object.
     /// </summary>
     private Vector3 _lastScale;
-    private float _nextFacingRefresh;
+    private float _nextPoseRefresh;
     
     /// <summary>
     /// The last scene that the player was in, to check whether we should be sending that we left a certain scene.
@@ -160,6 +159,7 @@ internal partial class ClientManager : IClientManager {
     private bool _sceneHostDetermined;
     private HeroController _pendingRoomInput;
     private uint _roomVisit;
+    private readonly RoomPresence _presence = new();
     private readonly List<IRoomData> _beforeBootstrap = new();
     private uint _confirmedRemoteNails;
     private uint _appliedRemoteNails;
@@ -251,6 +251,7 @@ internal partial class ClientManager : IClientManager {
         _entityManager.Boss.Bars.Enabled = _modSettings.ShowBossHealthBars;
         
         _saveManager = new SaveManager(netClient, _entityManager);
+        _netClient.UpdateManager.Snapshot = SessionSnapshot;
 
         _pauseManager = new PauseManager(netClient);
         _gamePatcher = new GamePatcher(netClient, _playerManager);
@@ -261,6 +262,29 @@ internal partial class ClientManager : IClientManager {
 
         var clientApi = new ClientApi(this, _commandManager, uiManager, netClient, eventAggregator);
         _addonManager = new ClientAddonManager(clientApi, _modSettings);
+    }
+
+    // Main-thread diagnostics only. Inspect existing avatar references at a
+    // report or link transition. Never enumerate scenes or log player names.
+    private string SessionSnapshot() {
+        int local = 0, active = 0, mesh = 0, watch = 0;
+        foreach (var peer in _playerData.Values) {
+            if (_entityManager.Boss.CanWatch(peer)) watch++;
+            if (!peer.IsInLocalScene) continue;
+            local++;
+            if (!peer.PlayerObject || !peer.PlayerObject.activeInHierarchy) continue;
+            active++;
+            if (peer.PlayerObject.TryGetComponent(out MeshRenderer renderer) && renderer.enabled) mesh++;
+        }
+        var udp = _netClient.UpdateManager;
+        var applied = _packetManager.LastClientDispatch is int last
+            ? System.Math.Max(0, unchecked(Environment.TickCount - last)) : -1;
+        var seat = _sceneHostDetermined ? (int)_entityManager.LocalPeer : -1;
+        var owner = !_sceneHostDetermined ? -1 : _entityManager.IsSceneHost ? 1 : 0;
+        return FormattableString.Invariant(
+            $" conn={_packetManager.ClientGeneration} inboundMs={_netClient.InboundAge} dispatchMs={applied} queued={ThreadUtil.PendingActions} tracked={udp.TrackedPackets} partial={udp.Segments?.Incomplete ?? 0}") +
+            FormattableString.Invariant(
+                $" host={(_saveManager.IsHostingServer ? 1 : 0)} self={seat} owner={owner} pending={_beforeBootstrap.Count} roster={_playerData.Count} local={local} active={active} mesh={mesh} watch={watch}");
     }
 
     #region Internal client-manager methods
@@ -288,6 +312,7 @@ internal partial class ClientManager : IClientManager {
 
         // Register handlers for events from UI
         _uiManager.RequestClientConnectEvent += (address, port, username, autoConnect) => {
+            CancelReconnect();
             _autoConnect = autoConnect;
             Connect(address, port, username);
         };
@@ -300,11 +325,14 @@ internal partial class ClientManager : IClientManager {
                 if (progress.PlayerSaveData.TryGetValue(_modSettings.AuthKey, out var local)) {
                     progress.ProjectDoors(world, local);
                     SaveManager.RestoreHostStatues(local);
+                    _saveManager.RestoreOwnerMatch(campaign.PendingOwnerMatch, local);
                 }
                 Server.Save.ServerSaveData.RestoreWorld(world, name =>
                     campaign.Members.PlayerSaveData.Values.Any(member =>
                         member.PlayerDataEntries.Exists(entry => entry.Name == name && entry.Value is true)));
                 SaveDataMapping.Instance.RemoveLegacyPersonalFields(world);
+                // The local host loads a native save plus this overlay, never the guest's CurrentSave.
+                if (local != null) progress.ProjectGrubCharms(world, local);
                 _saveManager.SetSaveWithData(new CurrentSave { SaveData = world });
                 if (campaign.Members.PlayerSaveData.TryGetValue(_modSettings.AuthKey, out var character)) {
                     // Host bootstrap ignores player echoes. A legacy native
@@ -346,7 +374,6 @@ internal partial class ClientManager : IClientManager {
 
         UiManager.InternalChatBox.ChatInputEvent += OnChatInput;
 
-        _netClient.ConnectEvent += _ => _uiManager.OnSuccessfulConnect();
         _netClient.ConnectFailedEvent += OnConnectFailed;
 
         // Register client connect and timeout handler
@@ -601,7 +628,13 @@ internal partial class ClientManager : IClientManager {
 
     /// <inheritdoc />
     public void Disconnect() {
-        if (_netClient.IsConnected) {
+        if (_netClient.ConnectionStatus == ClientConnectionStatus.Connecting) {
+            _netClient.UpdateManager.TraceSession("login-cancelled");
+            _netClient.Disconnect();
+            _autoConnect = false;
+            _retryJoin = null;
+            _uiManager.OnClientDisconnect();
+        } else if (_netClient.IsConnected) {
             // Send the server that we are disconnecting
             Logger.Info("Sending PlayerDisconnect packet");
             _netClient.UpdateManager.TraceSession("leave-sent");
@@ -633,6 +666,7 @@ internal partial class ClientManager : IClientManager {
 
         // Clear the player data dictionary
         _playerData.Clear();
+        _presence.Reset();
 
         _uiManager.OnClientDisconnect();
 
@@ -660,6 +694,11 @@ internal partial class ClientManager : IClientManager {
     /// </summary>
     /// <param name="result">The result of the failed connection.</param>
     private void OnConnectFailed(ConnectionFailedResult result) {
+        if (_retrying) _netClient.UpdateManager.TraceSession(result.Reason switch {
+            ConnectionFailedReason.TimedOut => "retry-timeout",
+            ConnectionFailedReason.IOException or ConnectionFailedReason.SocketException => "retry-io",
+            _ => "retry-rejected"
+        });
         if (_retrying && _attempt < MaxReconnectAttempts &&
             result.Reason is ConnectionFailedReason.TimedOut or ConnectionFailedReason.IOException or
                 ConnectionFailedReason.SocketException) {
@@ -671,6 +710,10 @@ internal partial class ClientManager : IClientManager {
         _retryJoin = null;
         if (result is ConnectionFailedMessageResult rejection && rejection.Message == AdmissionProfile.Removed)
             _uiManager.NotifyRemoval();
+        if (_autoConnect) {
+            Logger.Info("[Support] host-login-failed");
+            _autoConnect = false;
+        }
         _uiManager.OnFailedConnect(result);
 
         if (result.Reason == ConnectionFailedReason.InvalidAddons) {
@@ -752,6 +795,17 @@ internal partial class ClientManager : IClientManager {
     /// </summary>
     /// <param name="serverInfo">The server info received from the server.</param>
     private void OnClientConnect(ServerInfo serverInfo) {
+        if (!_autoConnect && serverInfo.FullSynchronisation && !Hkmp.Game.Server.Save.CampaignFiles.EnterGuest()) {
+            // Never reset PlayerData in an occupied campaign slot.
+            _netClient.UpdateManager.TraceSession("profile-busy");
+            _netClient.UpdateManager.SetPlayerDisconnect();
+            _netClient.Disconnect();
+            OnConnectFailed(new ConnectionFailedMessageResult {
+                Reason = ConnectionFailedReason.Other, Message = UiManager.Label("retryEnded")
+            });
+            return;
+        }
+        _uiManager.OnSuccessfulConnect();
         _netClient.UpdateManager.TraceSession(_retrying ? "rejoined" : _saveManager.IsHostingServer ? "open-host" : "open-guest");
         var legacyHost = _modSettings.AutoCheckUpdates && PeerRelease.LegacyHost(serverInfo, _autoConnect, _retrying);
         EndReconnect();
@@ -782,8 +836,9 @@ internal partial class ClientManager : IClientManager {
         _netClient.UpdateManager.SpawnLives = new();
         Logger.Info($"[Seamless Phase0] negotiatedFullSync={_fullSynchronisation}");
 
-        if (!_autoConnect && _fullSynchronisation) Hkmp.Game.Server.Save.CampaignFiles.EnterGuest();
         _saveManager.ResetLastPlayerData();
+        _saveManager.AwaitingAdmission = _fullSynchronisation && serverInfo.FixedLoot &&
+            !_autoConnect && serverInfo.CurrentSave.NewForPlayer;
         _saveManager.Doors.Load(_fullSynchronisation && serverInfo.FixedLoot, serverInfo.CurrentSave.SaveData, _username);
         _entityManager.Shades.Loot.Load(_fullSynchronisation && serverInfo.FixedLoot && _netClient.ShadeRecovery,
             serverInfo.CurrentSave.SaveData);
@@ -821,12 +876,15 @@ internal partial class ClientManager : IClientManager {
         if (legacyHost)
             _netClient.UpdateManager.SetChatMessage(UiManager.Label("legacyPeerBuild", PeerRelease.Local));
 
-        if (!_autoConnect) {
+        if (_autoConnect) {
+            _uiManager.EnterHostedCampaign();
+        } else {
             if (_fullSynchronisation) {
                 // This was not an auto-connect and full synchronisation is enabled, so we set save data.
                 // Otherwise, with hosting we already have the save data, or with no full synchronisation, we don't
                 // need it.
                 _saveManager.SetSaveWithData(serverInfo.CurrentSave);
+                _netClient.TraceLifecycle("guest-loaded");
                 _uiManager.EnterGameFromMultiplayerMenu(serverInfo.CurrentSave.NewForPlayer);
             } else {
                 // This was not an auto-connect and full synchronisation is disabled, so we need to prompt the user
@@ -897,10 +955,9 @@ internal partial class ClientManager : IClientManager {
             _uiManager.NotifyEnd("hostClosed");
         }
         
-        _uiManager.ReturnToMainMenuFromGame();
-
-        // Disconnect without sending the server that we disconnect, because the server knows that already
+        // The server initiated this close. Do not echo another departure.
         InternalDisconnect();
+        _uiManager.ReturnToMainMenuFromGame();
     }
 
     /// <summary>
@@ -910,8 +967,11 @@ internal partial class ClientManager : IClientManager {
     private void OnPlayerConnect(PlayerConnect playerConnect) {
         Logger.Info($"Received PlayerConnect data for ID: {playerConnect.Id}");
 
-        var playerData = new ClientPlayerData(playerConnect.Id, playerConnect.Username);
-        _playerData[playerConnect.Id] = playerData;
+        // Initial roster delivery may have already created the visible Knight.
+        if (!_playerData.TryGetValue(playerConnect.Id, out var playerData)) {
+            playerData = new ClientPlayerData(playerConnect.Id, playerConnect.Username);
+            _playerData[playerConnect.Id] = playerData;
+        }
 
         UiManager.InternalChatBox.AddMessage(UiManager.Label("joined", playerConnect.Username));
 
@@ -929,6 +989,7 @@ internal partial class ClientManager : IClientManager {
     /// <param name="playerDisconnect">The ClientPlayerDisconnect packet data.</param>
     private void OnPlayerDisconnect(ClientPlayerDisconnect playerDisconnect) {
         var id = playerDisconnect.Id;
+        if (_fullSynchronisation) _presence.Leave(id, playerDisconnect.SourceFrame);
         _netClient.UpdateManager.TraceSession(playerDisconnect.TimedOut ? "lost-notice" : "left-notice", id);
         var username = playerDisconnect.Username;
 
@@ -981,6 +1042,7 @@ internal partial class ClientManager : IClientManager {
                 bootstrap.Encounter.RetryLease > _netClient.UpdateManager.Room.Lease;
             if (retry) _netClient.UpdateManager.ResetArenaParticipation();
             _netClient.UpdateManager.AcceptBootstrap(bootstrap.Room);
+            _saveManager.AwaitingAdmission = false;
             _netClient.UpdateManager.Room = bootstrap.Room;
             if (initial) _saveManager.Challenges.InspectWhenReady();
             _entityManager.DiscardPendingUpdates();
@@ -991,6 +1053,10 @@ internal partial class ClientManager : IClientManager {
         }
         Logger.Info("Received AlreadyInScene packet");
 
+        if (initial && bootstrap != null) _presence.Begin(bootstrap);
+        if (bootstrap != null && _lastScene == "Abyss_10")
+            _netClient.UpdateManager.TraceSession("dish-baseline", bootstrap.Recipient, bootstrap.Room,
+                alreadyInScene.PlayerEnterSceneList.Count);
         foreach (var playerEnterScene in alreadyInScene.PlayerEnterSceneList) {
             Logger.Info($"Updating already in scene player with ID: {playerEnterScene.Id}");
             if (initial || bootstrap?.Transfer == true && playerEnterScene is RoomPlayerEnter) {
@@ -1041,6 +1107,8 @@ internal partial class ClientManager : IClientManager {
             _entityManager.Arena?.FinishBootstrap();
             if (initial) _entityManager.Boss.Resume(_lastScene, bootstrap.Encounter);
             ReleaseRoomInput();
+            if (initial) _saveManager.Challenges.FinishVisit();
+            if (initial && _lastScene == "Abyss_10") _netClient.UpdateManager.TracePlay("dish-ready");
         }
     }
 
@@ -1049,6 +1117,7 @@ internal partial class ClientManager : IClientManager {
     /// </summary>
     /// <param name="enterSceneData">The ClientPlayerEnterScene packet data.</param>
     private void OnPlayerEnterScene(ClientPlayerEnterScene enterSceneData) {
+        if (enterSceneData is RoomPlayerEnter arrival && !_presence.Enter(arrival)) return;
         // Read ID from player data
         var id = enterSceneData.Id;
 
@@ -1076,6 +1145,8 @@ internal partial class ClientManager : IClientManager {
             enterSceneData.SkinId
         );
         _animationManager.UpdatePlayerAnimation(id, enterSceneData.AnimationClipId, 0);
+        if (_lastScene == "Abyss_10")
+            _netClient.UpdateManager.TraceSession("dish-avatar", id, _netClient.UpdateManager.Room);
 
         try {
             PlayerEnterSceneEvent?.Invoke(playerData);
@@ -1094,15 +1165,15 @@ internal partial class ClientManager : IClientManager {
 
         Logger.Info($"Player {id} left scene");
 
-        if (!_playerData.TryGetValue(id, out var playerData)) {
-            Logger.Info($"Could not find player data for player with ID {id}");
-            return;
-        }
-
         if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != data.SceneName) {
             Logger.Info($"Player is leaving other scene than we are currently in ({data.SceneName}), ignoring");
             return;
         }
+
+        if (_fullSynchronisation && !_presence.Leave(id, data.SourceFrame)) return;
+        if (_lastScene == "Abyss_10")
+            _netClient.UpdateManager.TraceSession("dish-leave", id, _netClient.UpdateManager.Room);
+        if (!_playerData.TryGetValue(id, out var playerData) || !playerData.IsInLocalScene) return;
 
         // Recycle corresponding player
         _playerManager.RecyclePlayer(id);
@@ -1131,8 +1202,9 @@ internal partial class ClientManager : IClientManager {
     private void OnPlayerUpdate(PlayerUpdate playerUpdate) {
         // Update the values of the player objects in the packet
         if (playerUpdate.UpdateTypes.Contains(PlayerUpdateType.Position)) {
-            _playerManager.UpdatePosition(playerUpdate.Id, playerUpdate.Position, playerUpdate.RidingLift,
-                _netClient.UpdateManager.Timing?.Delivery.Uneven == true);
+            if (_playerManager.UpdatePosition(playerUpdate.Id, playerUpdate.Position, playerUpdate.RidingLift,
+                    _netClient.UpdateManager.Timing?.Delivery.Uneven == true))
+                _netClient.UpdateManager.MotionApplied(playerUpdate);
         }
 
         if (playerUpdate.UpdateTypes.Contains(PlayerUpdateType.Scale)) {
@@ -1258,6 +1330,7 @@ internal partial class ClientManager : IClientManager {
                 _entityManager.HandleReliableEntityUpdate(state, loadingHistory: loadingHistory);
                 break;
         }
+        _netClient.UpdateManager.RoomApplied();
     }
 
     /// <summary>
@@ -1353,6 +1426,7 @@ internal partial class ClientManager : IClientManager {
         _pendingRoomInput = null;
 
         // Always recycle existing players, because we changed scenes
+        _presence.Reset();
         _playerManager.RecycleAllPlayers();
 
         // For each known player set that they are not in our scene anymore
@@ -1366,6 +1440,9 @@ internal partial class ClientManager : IClientManager {
         }
 
         // Reset the status of whether we determined the scene host or not
+        if (newScene.name == "Abyss_10") _netClient.UpdateManager.TraceSession("dish-loaded");
+        if (oldScene.name == "Abyss_10") _netClient.UpdateManager.TraceSession("dish-exit");
+        _netClient.UpdateManager.ClearSample();
         _areaReceipts.Clear();
         OwnedSpellEmissions.ClearRoom();
         _sceneHostDetermined = false;
@@ -1414,7 +1491,16 @@ internal partial class ClientManager : IClientManager {
         // Native HeroPlatformStick can detach at a stop without a position change.
         var parent = heroTransform.parent;
         var ridingLift = self.cState.onGround && parent && parent.TryGetComponent<RuinsLift>(out _);
-        if (newPosition != _lastPosition || ridingLift != _lastRidingLift) {
+        // A lost final position leaves a stopped Knight at the wrong location.
+        // Reuse the facing refresh, including lift detachment. Turns in between
+        // must not postpone the next correction.
+        var now = Time.unscaledTime;
+        var refresh = _playerData.Count != 0 && now >= _nextPoseRefresh;
+        if (refresh) {
+            _nextPoseRefresh = now + .5f;
+        }
+
+        if (refresh || newPosition != _lastPosition || ridingLift != _lastRidingLift) {
             _lastPosition = newPosition;
             _lastRidingLift = ridingLift;
             _netClient.UpdateManager.UpdatePlayerPosition(new Vector2(newPosition.x, newPosition.y), ridingLift);
@@ -1423,11 +1509,9 @@ internal partial class ClientManager : IClientManager {
         var newScale = heroTransform.localScale;
         // Adapted from HKMultiplayerMOD PlayerSync.SendLocalState (MIT, f982e76b).
         // A missed turn otherwise survives every subsequent position-only update.
-        var now = Time.unscaledTime;
-        if (newScale != _lastScale || (_playerData.Count != 0 && now >= _nextFacingRefresh)) {
+        if (refresh || newScale != _lastScale) {
             _netClient.UpdateManager.UpdatePlayerScale(newScale.x > 0);
             _lastScale = newScale;
-            _nextFacingRefresh = now + .5f;
         }
     }
 
@@ -1478,6 +1562,8 @@ internal partial class ClientManager : IClientManager {
             animationClipId,
             _fullSynchronisation ? checked(++_roomVisit) : 0
         );
+        if (sceneName == "Abyss_10")
+            _netClient.UpdateManager.TraceSession("dish-request", -1, new RoomStamp(_roomVisit, 0, 0));
     }
 
     // Allow the native entry motion and camera to finish. Only its request for input
@@ -1589,11 +1675,12 @@ internal partial class ClientManager : IClientManager {
         }
 
         Logger.Info("Connection to server timed out, moving to main menu");
-        
-        _uiManager.ReturnToMainMenuFromGame();
+        _netClient.UpdateManager.TracePlay("timeout-exit");
         
         var retry = _fullSynchronisation ? _retryJoin : null;
+        _netClient.UpdateManager.TraceSession(retry != null ? "retry-planned" : "retry-unavailable");
         Disconnect();
+        _uiManager.ReturnToMainMenuFromGame();
         if (retry != null) BeginReconnect(retry);
         else _uiManager.NotifyEnd("linkLost");
     }

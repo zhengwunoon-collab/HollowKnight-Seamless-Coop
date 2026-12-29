@@ -36,7 +36,11 @@ internal partial class SaveChanges {
 
     // Only return the campaign half of a native Journal predicate to
     // its actual world readers. Do not grant a kill or create a new branch.
-    private static bool WorldDefeat(GameObject reader, string field) {
+    private static bool? WorldDefeat(GameObject reader, string field) {
+        // The first Guardian and its rematch share a bestiary entry. In the
+        // first room even the negative branch belongs to the battle loader.
+        if (field == nameof(PlayerData.killedMegaBeamMiner) && reader.scene.name == BossRoster.GuardianRoom + "_boss")
+            return SaveDataMapping.BattleCleared(SaveDataMapping.BattleKey(BossRoster.GuardianRoom));
         var outcome = field switch {
             nameof(PlayerData.killedInfectedKnight) when reader.scene.name == BossRoster.VesselRoom =>
                 SaveDataMapping.VesselClear,
@@ -48,9 +52,10 @@ internal partial class SaveChanges {
                 SaveDataMapping.BattleKey(BossRoster.GardensRoom),
             _ => null
         };
-        return SaveDataMapping.BattleCleared(outcome) ||
+        if (SaveDataMapping.BattleCleared(outcome) ||
             field == nameof(PlayerData.killedGrimm) && reader.scene.name is BossRoster.Tent or "Town" &&
-            PlayerData.instance.grimmChildLevel >= 3;
+            PlayerData.instance.grimmChildLevel >= 3) return true;
+        return null;
     }
 
     internal void NoteBranchReader(On.HutongGames.PlayMaker.Actions.PlayerDataBoolTest.orig_OnEnter orig,
@@ -64,8 +69,9 @@ internal partial class SaveChanges {
             action.Finish();
             return;
         }
-        if (WorldDefeat(action.Fsm.GameObject, action.boolName?.Value)) {
-            if (action.isTrue != null) action.Fsm.Event(action.isTrue);
+        if (WorldDefeat(action.Fsm.GameObject, action.boolName?.Value) is { } cleared) {
+            var result = cleared ? action.isTrue : action.isFalse;
+            if (result != null) action.Fsm.Event(result);
             action.Finish();
             return;
         }
@@ -102,8 +108,8 @@ internal partial class SaveChanges {
     // NPC's authored toggle. The map and every other native reader stay personal.
     internal void OnEnableVisitToggle(On.DeactivateIfPlayerdataTrue.orig_OnEnable orig, DeactivateIfPlayerdataTrue toggle) {
         if (ReturningToDefender(toggle.gameObject, toggle.boolName)) return;
-        if (WorldDefeat(toggle.gameObject, toggle.boolName)) {
-            toggle.gameObject.SetActive(false);
+        if (WorldDefeat(toggle.gameObject, toggle.boolName) is { } cleared) {
+            if (cleared) toggle.gameObject.SetActive(false);
             return;
         }
         if (toggle.boolName == nameof(PlayerData.visitedRuins) && toggle.gameObject.name == "Zote Town" &&
@@ -127,7 +133,9 @@ internal partial class SaveChanges {
             toggle.gameObject.SetActive(false);
             return;
         }
-        if (!WorldDefeat(toggle.gameObject, toggle.boolName)) orig(toggle);
+        if (WorldDefeat(toggle.gameObject, toggle.boolName) is { } cleared) {
+            if (!cleared) toggle.gameObject.SetActive(false);
+        } else orig(toggle);
     }
 
     internal void QueueQuestPresentation() => _pendingQuestPresentation = true;
@@ -624,7 +632,7 @@ internal partial class SaveChanges {
         }
     }
 
-    private static string FindActivatedState(PlayMakerFSM fsm) {
+    internal static string FindActivatedState(PlayMakerFSM fsm) {
         string fallback = null;
         foreach (var state in fsm.FsmStates) {
             foreach (var action in state.Actions) {

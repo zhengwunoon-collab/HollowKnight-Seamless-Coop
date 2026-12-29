@@ -18,6 +18,10 @@ internal class ThreadUtil : MonoBehaviour {
     /// </summary>
     private static readonly List<Action> ActionsToRun = new List<Action>();
 
+    internal static int PendingActions {
+        get { lock (Lock) return ActionsToRun.Count; }
+    }
+
     /// <summary>
     /// Instantiate this static class.
     /// </summary>

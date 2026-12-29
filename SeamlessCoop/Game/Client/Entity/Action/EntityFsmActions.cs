@@ -2654,7 +2654,7 @@ internal static class EntityFsmActions {
         }
         
         var exitAction = () => {
-            audioSource.Stop();
+            if (audioSource) audioSource.Stop();
         };
 
         new ActionInState {
