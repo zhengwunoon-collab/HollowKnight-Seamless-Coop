@@ -1,5 +1,8 @@
 # Source and dependency provenance
 
+**Bug report channels.** The local Douyin note and Xiaohongshu wordmark use the [note](https://github.com/simple-icons/simple-icons/blob/bdb4f106a53f2468024038146b41b590200caa87/icons/tiktok.svg) and [Xiaohongshu](https://github.com/simple-icons/simple-icons/blob/bdb4f106a53f2468024038146b41b590200caa87/icons/xiaohongshu.svg) paths from [Simple Icons, CC0](https://github.com/simple-icons/simple-icons/blob/bdb4f106a53f2468024038146b41b590200caa87/LICENSE.md). Rendered as 96 px colored badges. Trademarks belong to their respective owners. These identify the creator's accounts only.
+
+
 **Partner travel and Shade audio.** Adapted the safety checks, request, host validation, response and scene entry in [HKMultiplayerMOD](https://github.com/Yesid-Robayo/HKMultiplayerMOD/tree/09e8ae300780cba72d00f262a18d16e458646943) PartnerTravel and SceneTravel, and the native mixer restoration from ShadeSync.RestoreMusic. Copyright (c) 2026 Yesid Robayo, [MIT](docs/licenses/HKMultiplayerMOD.txt). This fork binds both visits to the existing room channel, keeps travel off by default and leaves the personal Dreamgate untouched.
 
 **Local reports.** HKMP/Support, HKMP/Ui/Help.cs and the standalone Diagnostics tool adapt the manual preparation and folder actions, shared log access and bounded evidence selection in [HKMultiplayerMOD](https://github.com/Yesid-Robayo/HKMultiplayerMOD/tree/09e8ae300780cba72d00f262a18d16e458646943) BugReport and LogSummary. Copyright (c) 2026 Yesid Robayo, [MIT](docs/licenses/HKMultiplayerMOD.txt). This fork projects fixed event fields and never attaches log excerpts or sends a report.
@@ -165,3 +168,31 @@ EnemyWakeRegion occupancy adapts the native overlap and listening-state checks f
 T50 adapts HKMultiplayerMOD EnemySync's post-FSM physics restore order and landing wake at f982e76b094f9b1da18a5c3586dabf44586da3ca. Uses the existing HKMP collider, velocity and gravity components. Copyright Yesid Robayo. [MIT notice](docs/licenses/HKMultiplayerMOD.txt).
 
 Soul Twister detachment and simulator-side recovery adapt HKMultiplayerMOD EnemySync.NoteMageWave, FindMageFsm and RewakeColosseumMage at f982e76b094f9b1da18a5c3586dabf44586da3ca, copyright Yesid Robayo. [MIT notice](docs/licenses/HKMultiplayerMOD.txt).
+
+## Optional playable character bridge
+
+The animation library fingerprint and local actor selection in PlayableHero.cs are adapted from [Hornet in Hallownest](https://github.com/jakobhellermann/hkmod-HornetInHallownest), revision dadd804, Source/Modules/Hkmp/HkmpLink.cs and Modules/Bridges/HeroSwitch.cs. The optional character module in rc.37 is the unmodified managed code from [v0.8.0](https://github.com/jakobhellermann/hkmod-HornetInHallownest/tree/v0.8.0) (755cfed9f0798e71b533aef75e220244af43ec52). Copyright (c) 2026 Jakob Hellermann, [MIT](docs/licenses/HornetInHallownest.txt). AssemblyPrefixer and StrictAssemblyResolver are from Source/Core. HornetInstall adapts the Unity 6 setup path. VisitorEffect uses the local visual-only projection from HornetEffects / EffectState, omitting the legacy HKMP addon. No game assemblies, bundles or extracted game assets are distributed.
+
+The included UnitySceneRepacker.Bindings and OS-specific native library are UnitySceneRepacker 5.4.1, [source](https://github.com/jakobhellermann/unity-scene-repacker/tree/878836f6c3841ef09a556b08d05f30175dbab70a), copyright (c) 2024 Jakob Hellermann, [MIT](docs/licenses/unity-scene-repacker.txt). The Mac Modding API, UnityPy and TypeTreeGeneratorAPI are user-provided dependencies, not bundled in the Mac archive.
+
+MIT License
+
+Copyright (c) 2026 Jakob Hellermann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

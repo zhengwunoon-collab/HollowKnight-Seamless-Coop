@@ -70,7 +70,7 @@ internal sealed class MatchHostLevel(NetClient net, ulong login) {
     private bool Sitting() {
         var pd = PlayerData.instance;
         var hero = HeroController.instance;
-        return Resting && pd != null && hero != null && pd.atBench && hero.controlReqlinquished &&
+        return Resting && pd != null && hero != null && pd.atBench && PlayableHero.BenchControl(hero) &&
             !hero.cState.dead && !hero.cState.transitioning;
     }
 

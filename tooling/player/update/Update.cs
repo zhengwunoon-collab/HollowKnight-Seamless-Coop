@@ -34,7 +34,25 @@ internal sealed class Update {
     private readonly Policy _trust;
     private readonly JavaScriptSerializer _json = new();
     private readonly Action<int> _progress;
-    private string Target(string name) => Path.Combine(_managed, Mod + name);
+    private const string Component = @"Mods\SeamlessHornet\";
+    private const string Support = "Silksong.support.fingerprint";
+    private string CharacterReceipt => Path.Combine(Path.GetDirectoryName(_receipt), "Hornet.json");
+    private bool Installed {
+        get {
+            CheckPath(CharacterReceipt);
+            return File.Exists(CharacterReceipt);
+        }
+    }
+    private string Target(string name) => Path.Combine(_managed, name == Support ? name :
+        (Release.Character.Contains(name) ? Component : Mod) + name);
+
+    private void IncludeCharacter(byte[] index) {
+        Offer.AddCharacter(index, _trust);
+        foreach (var name in Release.Character) {
+            CheckPath(Target(name));
+            if (Changed(name)) Bytes += Offer.Files[name].Size;
+        }
+    }
     private string Cache(string name) => Path.Combine(_stage, name);
     internal string Current => FileVersionInfo.GetVersionInfo(Target("HKMP.dll")).ProductVersion;
     internal int Bytes { get; private set; }
@@ -196,12 +214,18 @@ internal sealed class Update {
         var index = Download(path + "release.signed", Release.Limit + 88, false);
         ReadIndex(index, requested);
         if (version != null && Offer.Version != version) throw new Failure("invalid");
+        byte[] character = null;
+        if (Installed) {
+            character = Download(path + "hornet.signed", 1024, false);
+            IncludeCharacter(character);
+        }
         if (requested == null) return;
-        foreach (var name in Release.Names.Where(Changed)) {
+        foreach (var name in Offer.Files.Keys.Where(Changed)) {
             var file = Offer.Files[name];
             var asset = version == null ? file.Hash : Path.GetFileNameWithoutExtension(name);
             StoreAsset(name, Download(path + asset + ".bin", file.Size, true));
         }
+        if (character != null) Store("hornet.signed", character);
         Store("release.signed", index);
     }
 
@@ -216,13 +240,26 @@ internal sealed class Update {
             if (Changed(name)) StoreAsset(name, data);
             else if (Release.Sha256(data) != Offer.Files[name].Hash) throw new Failure("hash");
         }
+        if (Installed) {
+            var length = BitConverter.ToInt32(ReadBytes(stream, 4, true), 0);
+            if (length <= 88 || length > 1024) throw new Failure("invalid");
+            var character = ReadBytes(stream, length, true);
+            IncludeCharacter(character);
+            foreach (var name in Release.Character) {
+                var data = ReadBytes(stream, Offer.Files[name].Size, true);
+                if (Changed(name)) StoreAsset(name, data);
+                else if (Release.Sha256(data) != Offer.Files[name].Hash) throw new Failure("hash");
+            }
+            Store("hornet.signed", character);
+        }
         if (stream.ReadByte() >= 0) throw new Failure("size");
         Store("release.signed", index);
     }
 
     internal void Apply(string requested) => Exclusive(() => {
         if (GameProcesses(_game) != 0) throw new Failure("close");
-        var journal = new Transaction(_game, Release.Names.Select(Target).Concat(new[] { _receipt }));
+        var journal = new Transaction(_game, Release.Names.Concat(Release.Character).Select(Target)
+            .Concat(new[] { _receipt, CharacterReceipt, Target(Support) }));
         journal.Recover();
         var file = Cache("release.signed");
         CheckPath(file);
@@ -245,24 +282,58 @@ internal sealed class Update {
             CheckPath(path);
             if (!File.Exists(path) || Sha256(path) != record[name]) throw new Failure("changed");
         }
+        Dictionary<string, string> module = null;
+        if (Installed) {
+            CheckPath(Cache("hornet.signed"));
+            using (var input = File.OpenRead(Cache("hornet.signed"))) IncludeCharacter(ReadBytes(input, 1024, false));
+            if (new FileInfo(CharacterReceipt).Length > Release.Limit) throw new Failure("receipt");
+            module = _json.Deserialize<Dictionary<string, string>>(File.ReadAllText(CharacterReceipt));
+            if (module == null || !module.ContainsKey("original") || !module.ContainsKey("ScriptingAssemblies.json"))
+                throw new Failure("receipt");
+            foreach (var name in Release.Character.Concat(new[] { Support })) {
+                CheckPath(Target(name));
+                if (!module.TryGetValue(name == Support ? name : Component + name, out var known) ||
+                    !File.Exists(Target(name)) || Sha256(Target(name)) != known) throw new Failure("changed");
+            }
+        }
         var changes = new List<KeyValuePair<string, string>>();
-        foreach (var name in Release.Names.Where(Changed)) {
+        foreach (var name in Offer.Files.Keys.Where(Changed)) {
             var staged = Cache(name + ".bin");
             CheckPath(staged);
             if (new FileInfo(staged).Length != Offer.Files[name].Size || Sha256(staged) != Offer.Files[name].Hash)
                 throw new Failure("hash");
-            record[Mod + name] = Offer.Files[name].Hash;
+            if (Release.Character.Contains(name)) module[Component + name] = Offer.Files[name].Hash;
+            else record[Mod + name] = Offer.Files[name].Hash;
             changes.Add(new KeyValuePair<string, string>(Target(name), staged));
+        }
+        string nextCharacter = null;
+        if (module != null && Release.Character.Any(Changed)) {
+            if (Changed(Release.Character[0])) {
+                // Only the suffix is derived from the distributable mod. Preserve the
+                // user's local boot.config and let upstream refresh its own caches.
+                var version = System.Reflection.AssemblyName.GetAssemblyName(Cache(Release.Character[0] + ".bin")).Version;
+                var text = File.ReadAllText(Target(Support));
+                var start = text.LastIndexOf("\nmod ", StringComparison.Ordinal);
+                if (start < 0) throw new Failure("receipt");
+                Store("support", Encoding.UTF8.GetBytes(text.Substring(0, start + 5) + version));
+                module[Support] = Sha256(Cache("support"));
+                changes.Add(new KeyValuePair<string, string>(Target(Support), Cache("support")));
+            }
+            nextCharacter = _json.Serialize(module);
+            Store("nextHero", Encoding.UTF8.GetBytes(nextCharacter));
+            changes.Add(new KeyValuePair<string, string>(CharacterReceipt, Cache("nextHero")));
         }
         var next = _json.Serialize(record);
         Store("next", Encoding.UTF8.GetBytes(next));
         changes.Add(new KeyValuePair<string, string>(_receipt, Cache("next")));
         if (GameProcesses(_game) != 0) throw new Failure("close");
         journal.Write(changes, () => {
-            if (Release.Names.Any(Changed) || File.ReadAllText(_receipt) != next ||
+            if (Offer.Files.Keys.Any(Changed) || File.ReadAllText(_receipt) != next ||
+                nextCharacter != null && (File.ReadAllText(CharacterReceipt) != nextCharacter ||
+                    Sha256(Target(Support)) != module[Support]) ||
                 ReleaseVersion.Compare(Current, Offer.Version) != 0) throw new Failure("hash");
         });
-        foreach (var name in Release.Names.Select(n => n + ".bin").Concat(new[] { "next", "release.signed" })) {
+        foreach (var name in Offer.Files.Keys.Select(n => n + ".bin").Concat(new[] { "next", "nextHero", "support", "hornet.signed", "release.signed" })) {
             try { File.Delete(Cache(name)); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

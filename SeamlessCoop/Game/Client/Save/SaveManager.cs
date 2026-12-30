@@ -1152,6 +1152,7 @@ internal partial class SaveManager {
 
         var index = saveUpdate.SaveDataIndex;
         var value = saveUpdate.Value;
+        if (index == CharacterRecord.Index) { _entityManager.Shades.AcceptCharacter(value); return; }
         if (index == GodhomeDoor.Index) { Challenges.Receive(value); return; }
         if (index == StoryBallot.Index) { _entityManager.Decisions.Receive(value, _lastPlayerData); return; }
         Progress.Observe(index, value);
@@ -1268,6 +1269,7 @@ internal partial class SaveManager {
     /// </summary>
     /// <param name="currentSave">The save data to set.</param>
     public void SetSaveWithData(CurrentSave currentSave) {
+        PlayableHero.Current?.ProgressChanged();
         if (IsHostingServer && !Server.Save.CampaignFiles.Hosting) {
             Logger.Info("Received current save, but player is hosting, not updating");
             return;
@@ -1332,6 +1334,7 @@ internal partial class SaveManager {
     }
 
     private void ApplyMatch(ushort index, byte[] value) {
+        PlayableHero.Current?.ProgressChanged();
         var pd = PlayerData.instance;
         if (SaveDataMapping.PlayerDataIndices.TryGetValue(index, out var field)) {
             if (field is "scenesMapped" or "scenesVisited") {

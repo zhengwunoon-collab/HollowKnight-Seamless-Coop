@@ -26,6 +26,9 @@ internal class ServerPlayerData : IServerPlayer {
     internal bool MatchOffered;
     internal bool PeerMatchOffered;
     internal bool RoyalMatchOffered;
+    internal bool CopyOffered;
+    internal bool CharacterRecords;
+    internal bool ActiveVisitor;
     internal bool MatchExtrasOffered;
     internal string ProductVersion;
     internal string PendingReleaseNotice;

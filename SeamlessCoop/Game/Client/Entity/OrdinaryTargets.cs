@@ -481,7 +481,9 @@ internal sealed class OrdinaryTargets {
         _frame = Time.frameCount;
         _knights.Clear();
         var hero = HeroController.instance;
-        if (hero && !hero.cState.dead && hero.TryGetComponent(out Collider2D local) && local.enabled) _knights[local] = null;
+        var playable = PlayableHero.Body;
+        if (hero && !hero.cState.dead && (playable ? playable : hero.gameObject).TryGetComponent(out Collider2D local) &&
+            local.enabled) _knights[local] = null;
         foreach (var peer in _players) {
             var body = peer.LiveBody;
             if (body) _knights[body] = peer;

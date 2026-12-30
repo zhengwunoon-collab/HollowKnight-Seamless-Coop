@@ -1,3 +1,33 @@
+# Hollow Knight Seamless Co-op v0.5.0-rc.37
+
+## Keep playing when the host is away
+
+1. Save and allow progress to sync. The host pauses and opens **Teammates → Ready check → Copy campaign**, chooses an online teammate, checks the campaign and time, and confirms.
+2. The recipient opens the same page and confirms an empty slot. Wait for the save to finish before leaving the session. The recipient can then host the copy independently. Everyone rejoins with their usual identity.
+3. The two campaigns progress independently. To hand the campaign back, send the latest copy to another empty slot. No saves are overwritten or merged. Only share with someone you trust.
+
+The copy includes shared progress and committed personal records, including those of offline members. Individual rewards, death penalties and challenge eligibility stay with their owners. Progress matching stops at Kingsoul. Each player must still earn Void Heart personally. Players with a local character from an earlier test version should join the original campaign and save it once before copying.
+
+## Optional playable Hornet
+
+The Knight remains the default. Windows builds include the optional [Hornet in Hallownest](https://github.com/jakobhellermann/hkmod-HornetInHallownest) 0.8.0 component by jakobhellermann and contributors.
+
+- To play as Hornet, install Hollow Knight and Silksong locally. Exit the game and remove a standalone copy of the character mod according to its instructions. Use full Setup from your channel and select Hornet. If prompted, select the folder containing Hollow Knight Silksong.exe. Resources are read locally. If prompted after initial preparation, close and reopen the game.
+- Stand up from the bench, pause somewhere safe and choose **Teammates → Ready check → Play as Hornet**. Wait for combat, death, spectating or room transitions to finish before switching. Equipment and cocoon balances follow each player. A synced cocoon can travel with the campaign copy. Normal death penalties still apply.
+- Players without Silksong can join as the Knight. If local resources are unavailable, a teammate playing as Hornet appears as a Knight labeled “Hornet”. Game assets are never sent between players.
+- This version improves remote melee, projectiles, high-damage skills and damage over time. It also addresses missing enemies when retrying Gruz Mother after a wipe. Some weapons and effects may still look different across clients.
+
+## Updating
+
+GitHub users can update the core in game and continue receiving core updates. Use full Setup once to add Hornet. The new updater can also update an installed component. Knight-only players need no extra installation.
+
+Nexus remains offline. Update manually with a full package from the same channel and keep your selection. Uninstall with the original installer before switching channels. Use full Setup to repair or remove the optional character.
+
+Update the whole party before using the new features. The experimental macOS package requires manual updates and has not been tested on Mac hardware.
+
+The co-op menu and Setup include feedback details. If something goes wrong, have both players export diagnostics under Help and Feedback. Include the time, characters and host role. Keep room codes, credentials and personal save folders private.
+
+
 # Release history
 
 [简体中文](CHANGELOG.zh-CN.md) · [Downloads](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases)

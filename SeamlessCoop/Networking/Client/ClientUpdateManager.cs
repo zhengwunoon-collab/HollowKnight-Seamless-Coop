@@ -183,6 +183,9 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
             SetSaveUpdate(MatchLevel.Index, [2]); // Optional navigation and access, alongside legacy M20.
             SetSaveUpdate(MatchLevel.Index, [3]); // Recipient-selected member and categories.
             SetSaveUpdate(MatchLevel.Index, [4]); // Optional fragments and separate Kingsoul confirmation.
+            SetSaveUpdate(MatchLevel.Index, [5]); // Can receive independent campaign branches.
+            SetSaveUpdate(MatchLevel.Index, [6]); // Local character state can be scoped to one campaign.
+            SetSaveUpdate(MatchLevel.Index, [8]); // Member character + wallet in a single ShadeChange, and contact profiles.
             SetSaveUpdate(RoomFrame.Index, [1]);
             if (Segments != null) SetSaveUpdate(Transport.UdpSegments.Offer, [1]);
             SetSaveUpdate(GodhomeDoor.Index, [1]);

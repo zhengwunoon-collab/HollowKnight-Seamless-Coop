@@ -503,6 +503,10 @@ internal partial class AnimationManager {
     /// <param name="effectInfo">A boolean array containing effect info for the animation.</param>
     public void OnPlayerAnimationUpdate(ushort id, int clipId, int frame, bool[] effectInfo, ClientPlayerData player) {
         var animationClip = (AnimationClip) clipId;
+        if (animationClip == AnimationClip.VisitorPose) {
+            PlayableHero.Show(player, effectInfo, frame);
+            return;
+        }
         if (animationClip == AnimationClip.KnightFlinch) {
             if (player?.LiveBody && effectInfo?.Length == 32 &&
                 Game.Client.Entity.KnightFlinch.SameVisit(effectInfo, player.RoomVisit))

@@ -56,7 +56,11 @@ internal static class UpdateClient {
                         throw new IOException();
                     using var bytes = File.OpenRead(file);
                     using var sha = SHA256.Create();
-                    if (string.Concat(sha.ComputeHash(bytes).Select(b => b.ToString("x2"))) != Pin[0])
+                    var installed = string.Concat(sha.ComputeHash(bytes).Select(b => b.ToString("x2")));
+                    // The rc.36 updater cannot replace itself. Retain its exact production
+                    // pin for core-only upgrades. Full Setup deploys the component-aware helper.
+                    if (installed != Pin[0] && (installed != "d1cd8b3070c1b703352332f574f6a109d696d3ed2e62b55cb52bc3769ae124e7" ||
+                        File.Exists(Path.Combine(Path.GetDirectoryName(file), "..", "SeamlessHornet", "HornetInHallownest.dll"))))
                         throw new IOException();
 #if SIGNED_NOTICES
                     var notices = mode == "check" && !mirror

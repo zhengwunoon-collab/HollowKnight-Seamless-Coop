@@ -224,4 +224,5 @@ internal enum AnimationClip {
     DungTrailEnd,
     HeroSound,
     KnightFlinch,
+    VisitorPose,
 }

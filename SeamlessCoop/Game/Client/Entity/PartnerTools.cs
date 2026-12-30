@@ -209,9 +209,10 @@ internal sealed partial class PartnerTools {
         if (resend) _refresh = now + 8f;
         CheckPins(pd, now, resend);
         if (!gm.IsInSceneTransition) UpdateGates(gm, pd, now, resend);
-        _sample.Health = (byte) Mathf.Clamp(pd.health, 0, 255);
-        _sample.MaxHealth = (byte) Mathf.Clamp(pd.maxHealth, 0, 255);
-        _sample.Blue = (byte) Mathf.Clamp(pd.healthBlue, 0, 255);
+        var vitals = PlayableHero.Vitals(pd);
+        _sample.Health = (byte) Mathf.Clamp(vitals.Health, 0, 255);
+        _sample.MaxHealth = (byte) Mathf.Clamp(vitals.Maximum, 0, 255);
+        _sample.Blue = (byte) Mathf.Clamp(vitals.Blue, 0, 255);
         _sample.Soul = (byte) Mathf.Clamp(pd.MPCharge, 0, 255);
         _sample.MaxSoul = (byte) Mathf.Clamp(pd.maxMP, 0, 255);
         _sample.Reserve = (byte) Mathf.Clamp(pd.MPReserve, 0, 255);

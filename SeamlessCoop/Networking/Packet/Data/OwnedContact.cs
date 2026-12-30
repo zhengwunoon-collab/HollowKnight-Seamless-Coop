@@ -85,6 +85,20 @@ internal sealed record OwnedArea : IRoomData {
 internal sealed class OwnedContact : IRoomData {
     internal const byte Weaver = 6, Shield = 7, GrimmLevel2 = 8, GrimmLevel4 = 10, Pellet = 11, ShamanPellet = 12;
     internal const byte Spirit = 13, ShamanSpirit = 14, Shade = 15, ShamanShade = 16, Fall = 17, ShamanFall = 18;
+    // Negotiated only. Fixed ranges for the forwarded native nail/spell/generic
+    // result. No serialized HitInstance, arbitrary flag, float multiplier or source object.
+    internal const byte Visitor = ShamanFall + 1;
+    internal const int Grades = 64;
+    // Negotiated visitor contacts are single-use. 2 asks for a status
+    // confirmation. Outcome markers are server-only and never apply another hit.
+    internal const uint Tagged = 2, Confirmed = 3, Blocked = 4;
+    // The upgraded Silkspear can exceed one 64-grade range. Retain the
+    // category in Variant, with one extra grade bank in the visitor ordinal.
+    internal const uint Upper = 4, UpperPlain = Upper + 1, UpperTagged = Upper + Tagged;
+    internal bool RequestsStatus => ContactIndex is Tagged or UpperTagged;
+    internal bool VisitorRequest => VisitorHit && ContactIndex is 1 or Tagged or UpperPlain or UpperTagged;
+    internal int VisitorDamage => 1 + (Variant - Visitor) % Grades + (ContactIndex > Upper ? Grades : 0);
+    internal bool VisitorHit => Variant >= Visitor && Variant < Visitor + 3 * Grades;
     internal bool ConsumedOnHit => Variant < 4 || Variant is Pellet or ShamanPellet;
     // Only present on an authenticated authority dispatch. The sender never serializes this stat.
     public int OwnerNailDamage;

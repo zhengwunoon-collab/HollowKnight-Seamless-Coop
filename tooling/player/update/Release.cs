@@ -18,6 +18,29 @@ internal sealed class Release {
     internal const int MaxAssetBytes = 64 * 1024 * 1024;
     internal const string Platform = "HollowKnightSeamlessCoop/1 windows-x64 1.5.12620";
     internal static readonly string[] Names = { "HKMP.dll", "BouncyCastle.Cryptography.dll" };
+    internal static readonly string[] Character = {
+        "HornetInHallownest.dll", "UnitySceneRepacker.Bindings.dll", "unityscenerepacker.dll"
+    };
+    // The core envelope is intentionally byte-compatible with the rc.36 agent.
+    // The separate signature binds these files to that exact verified offer.
+    internal void AddCharacter(byte[] signed, Policy trust) {
+        if (signed.Length <= 88 || signed.Length > 1024) throw new Failure("invalid");
+        var data = signed.Skip(88).ToArray();
+        if (!SignatureValid(trust.Key, data, signed.Take(88).ToArray())) throw new Failure("signature");
+        var lines = Encoding.ASCII.GetString(data).Split('\n');
+        if (lines.Length != Character.Length + 3 || lines[0] != "SeamlessCoop/Hornet/1" ||
+            lines[1] != Id || lines[lines.Length - 1] != "") throw new Failure("invalid");
+        for (var i = 0; i < Character.Length; i++) AddFile(Character[i], lines[2 + i]);
+    }
+
+    private void AddFile(string name, string line) {
+        var file = line.Split(' ');
+        if (file.Length != 3 || file[0] != name || !int.TryParse(file[1], NumberStyles.None,
+                CultureInfo.InvariantCulture, out var size) || size < 1 || size > MaxAssetBytes ||
+            !Regex.IsMatch(file[2], @"\A[0-9a-f]{64}\z")) throw new Failure("invalid");
+        Files.Add(name, (size, file[2]));
+    }
+
     internal readonly Dictionary<string, (int Size, string Hash)> Files = new();
     internal string Version, Id;
     internal string[] Notes;
@@ -64,11 +87,7 @@ internal sealed class Release {
         if (result.Notes.Any(n => n.Length < 1 || n.Length > 110 || n.Any(char.IsControl) ||
             n.IndexOfAny(new[] { '<', '>', '{', '}' }) >= 0)) throw new Failure("invalid");
         for (var i = 0; i < Names.Length; i++) {
-            var file = lines[5 + i].Split(' ');
-            if (file.Length != 3 || file[0] != Names[i] || !int.TryParse(file[1], NumberStyles.None,
-                    CultureInfo.InvariantCulture, out var size) || size < 1 || size > MaxAssetBytes ||
-                !Regex.IsMatch(file[2], @"\A[0-9a-f]{64}\z")) throw new Failure("invalid");
-            result.Files.Add(Names[i], (size, file[2]));
+            result.AddFile(Names[i], lines[5 + i]);
         }
         if (ReleaseVersion.Compare(result.Version, current) <= 0) throw new Failure("current");
         return result;

@@ -215,7 +215,7 @@ internal partial class UiManager : IUiManager {
             _connectGroup
         );
 
-        MenuLanguage.Bind(UiGameObject, _connectInterface.RefreshMask);
+        MenuLanguage.Bind(UiGameObject, _connectInterface.RefreshLanguage);
 
         var inGameGroup = new ComponentGroup(parent: uiGroup);
 

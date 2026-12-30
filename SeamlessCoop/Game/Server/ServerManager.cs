@@ -553,7 +553,10 @@ internal abstract partial class ServerManager : IServerManager {
 
     private void OnOwnedContact(ushort id, OwnedContact contact) {
         if (!HasContactVisit(id, contact.Activation, contact.Room, out var player) ||
-            contact.Variant > OwnedContact.ShamanFall || contact.ConsumedOnHit != (contact.ContactIndex == 0) || !float.IsFinite(contact.Direction)) return;
+            contact.ConsumedOnHit != (contact.ContactIndex == 0) || !float.IsFinite(contact.Direction)) return;
+        if (contact.Variant > OwnedContact.ShamanFall && (!contact.VisitorRequest || !player.CharacterRecords ||
+            player.PendingAdmission ||
+            !player.ActiveVisitor && !OwnsLocalSave(player.AuthKey))) return;
         if (IsRetiredShade(player.CurrentScene, contact.Target) ||
             SaveDataMapping.HostileMiner(player.CurrentScene, contact.Target) && !HasCrystalHeart(player)) return;
         var key = new ServerEntityKey(player.CurrentScene, contact.Target);
@@ -562,7 +565,7 @@ internal abstract partial class ServerManager : IServerManager {
         if (_encounters.TryGetValue(key.Scene, out var encounter) && contact.Room.Lease < encounter.RetryLease &&
             (entity.ArenaMember || state.EncounterRelease || encounter.Members.Contains(contact.Target) ||
              encounter.Retired.Contains(contact.Target))) return;
-        if (!player.ConsumedContacts.Add((contact.Activation, 0, contact.ContactIndex))) {
+        if (!player.ConsumedContacts.Add((contact.Activation, 0, contact.VisitorHit ? 1u : contact.ContactIndex))) {
             Logger.Info($"[T11] duplicate owner={id} activation={contact.Activation} target={contact.Target} lease={player.Room.Lease}");
             return;
         }
@@ -578,6 +581,10 @@ internal abstract partial class ServerManager : IServerManager {
     private void DispatchContact(ServerEntityKey key, ServerEntityData entity) {
         var host = _playerData.Values.FirstOrDefault(p => p.CurrentScene == key.Scene && p.IsSceneHost);
         if (host == null) return;
+        // Never dispatch a new profile to an older simulator, including on handover.
+        while (entity.PendingContacts.Count != 0 && entity.PendingContacts.Peek().VisitorHit && !host.CharacterRecords)
+            entity.PendingContacts.Dequeue();
+        if (entity.PendingContacts.Count == 0) return;
         var contact = entity.PendingContacts.Peek();
         _netServer.GetUpdateManagerForClient(host.Id)?.AddEntityData(key.EntityId, new List<EntityNetworkData> { contact.Dispatch() });
         Logger.Info($"[T11] dispatch owner={contact.Owner} activation={contact.Activation} target={key.EntityId} receipt={contact.Receipt} index={contact.ContactIndex} profile={contact.Variant} host={host.Id} lease={host.Room.Lease}");
@@ -1733,6 +1740,16 @@ internal abstract partial class ServerManager : IServerManager {
             if (entityData.Health is { } settled && settled != previousHealth && entityData.PendingContacts.Count > 0) {
                 var pending = entityData.PendingContacts;
                 var previousCount = pending.Count;
+                var landed = pending.Peek();
+                if (landed.Receipt == settled.ContactReceipt && landed.VisitorHit &&
+                    landed.RequestsStatus &&
+                    _playerData.TryGetValue(landed.Owner, out var caster) && caster.CharacterRecords &&
+                    caster.CurrentScene == playerData.CurrentScene && caster.Room == landed.Room) {
+                    landed.ContactIndex = !settled.Dead && !settled.Returned && previousHealth != null &&
+                        settled.Hp < previousHealth.Hp ? OwnedContact.Confirmed : OwnedContact.Blocked;
+                    _netServer.GetUpdateManagerForClient(landed.Owner)?.AddEntityData(entityUpdate.Id,
+                        new List<EntityNetworkData> { landed.Dispatch() });
+                }
                 while (pending.Count > 0 && (pending.Peek().Receipt == settled.ContactReceipt ||
                     settled.Dead || settled.Returned || pending.Peek().Release != settled.Release)) pending.Dequeue();
                 if (pending.Count > 0 && pending.Count != previousCount) DispatchContact(serverEntityKey, entityData);
@@ -1761,9 +1778,12 @@ internal abstract partial class ServerManager : IServerManager {
                     (life.Hp > 0 || wound.Current < wound.Maximum) ||
                     accepted.Progress == null && accepted.Revision > 1 && accepted.Hp != previousHealth?.Hp && accepted.Hp != life.Hp)) {
                 var world = ServerSaveData.OrdinaryWorld;
-                lock (world) world.Record(playerData.CurrentScene, entityUpdate.Id, new SpawnLife(life.Epoch, accepted.Dead, accepted.Hp) { Progress = accepted.Progress });
-                OnWorldChanged();
-                Logger.Info($"[T18] commit hp={accepted.Hp} scene={playerData.CurrentScene} pathId={entityUpdate.Id - OrdinarySpawnCatalog.Authored} epoch={life.Epoch} lease={playerData.Room.Lease} rev={accepted.Revision}");
+                bool recorded;
+                lock (world) recorded = world.Record(playerData.CurrentScene, entityUpdate.Id, new SpawnLife(life.Epoch, accepted.Dead, accepted.Hp) { Progress = accepted.Progress });
+                if (recorded) {
+                    OnWorldChanged();
+                    Logger.Info($"[T18] commit hp={accepted.Hp} scene={playerData.CurrentScene} pathId={entityUpdate.Id - OrdinarySpawnCatalog.Authored} epoch={life.Epoch} lease={playerData.Room.Lease} rev={accepted.Revision}");
+                }
             }
             SendDataInSameScene(
                 id,
@@ -2174,6 +2194,12 @@ internal abstract partial class ServerManager : IServerManager {
     private void OnConnectionRequest(NetServerClient netServerClient, ClientInfo clientInfo, ServerInfo serverInfo) {
         Logger.Info($"Received connection request from {netServerClient.Steam?.ToDisplayString() ?? netServerClient.EndPoint.ToString()}");
 
+        // Offline locators from a copied campaign are not valid login credentials.
+        if (string.IsNullOrEmpty(clientInfo.AuthKey) || BranchKey.IsLocator(clientInfo.AuthKey)) {
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            return;
+        }
+
         if (FullSynchronisation && !clientInfo.SupportsRoomProtocol) {
             serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
             serverInfo.ConnectionRejectedMessage = RoomStamp.ProtocolMismatch;
@@ -2340,6 +2366,7 @@ internal abstract partial class ServerManager : IServerManager {
             var connection = netServerClient.ConnectionManager;
             var matchExtras = keyPayments && connection.GiftsOffered && connection.MatchOffered && connection.MatchExtrasOffered;
             var royalMatch = matchExtras && connection.PeerMatchOffered && connection.RoyalMatchOffered;
+            if (OwnsLocalSaveCampaign) ServerSaveData.BindBranchMember(clientInfo.AuthKey);
             // Only identities needing a newer native reader are restricted:
             // achievement provenance or the already-owned Palace half.
             if (keyPayments && (!matchExtras && MatchedMap(clientInfo.AuthKey) ||
@@ -2482,6 +2509,13 @@ internal abstract partial class ServerManager : IServerManager {
                 playerData.MatchExtrasOffered = matchExtras;
                 playerData.PeerMatchOffered = matchExtras && connection.PeerMatchOffered;
                 playerData.RoyalMatchOffered = royalMatch;
+                playerData.CopyOffered = royalMatch && connection.CopyOffered;
+                if (playerData.CopyOffered && connection.CharacterSlotOffered && OwnsLocalSaveCampaign)
+                    serverInfo.CurrentSave.SaveData[CampaignFiles.CharacterSlot] = CampaignFiles.CharacterCampaign.ToByteArray();
+                playerData.CharacterRecords = playerData.CopyOffered && connection.CharacterRecordOffered && OwnsLocalSaveCampaign;
+                if (playerData.CharacterRecords)
+                    serverInfo.CurrentSave.SaveData[CharacterRecord.Index] =
+                        ServerSaveData.Characters.TryGetValue(playerData.AuthKey, out var personalHero) ? personalHero : [1];
                 if (playerData.MatchOffered) serverInfo.CurrentSave.SaveData[MatchLevel.Index] = MatchSettings(playerData);
             }
             playerData.CooperativeChallenges = playerData.MixedQuests && playerData.BossRetry &&
@@ -2718,6 +2752,12 @@ internal abstract partial class ServerManager : IServerManager {
         if (playerData.PendingAdmission || packet.SaveDataIndex == SaveDataMapping.Instance.ClosedFlower ||
             packet.SaveDataIndex == SaveDataMapping.Instance.MatchedMap ||
             packet.SaveDataIndex == SaveDataMapping.Instance.MatchedCharms) return;
+        // Never accept a character snapshot separately from its wallet.
+        if (packet.SaveDataIndex == CharacterRecord.Index) return;
+        if (packet.SaveDataIndex == CampaignCopy.Index) {
+            OnCopyRequest(playerData, packet.Value);
+            return;
+        }
         if (packet.SaveDataIndex == GodhomeDoor.Index) {
             OnGodhomeDoor(playerData, packet.Value);
             return;

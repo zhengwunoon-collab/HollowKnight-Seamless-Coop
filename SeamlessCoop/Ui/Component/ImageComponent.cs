@@ -11,10 +11,12 @@ internal class ImageComponent : Component {
         ComponentGroup componentGroup,
         Vector2 position,
         Vector2 size,
-        Sprite sprite
+        Sprite sprite,
+        bool raycastTarget = true
     ) : base(componentGroup, position, size) {
         var image = GameObject.AddComponent<Image>();
         image.sprite = sprite;
+        image.raycastTarget = raycastTarget;
         image.type = Image.Type.Sliced;
     }
 }

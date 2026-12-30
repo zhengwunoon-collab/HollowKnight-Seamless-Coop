@@ -3,7 +3,7 @@ Source build / 源码构建
 Use .NET SDK 8.0.428. Extract Source.zip separately and run the command below from its root. Replace MANAGED with the full path to your own prepared hollow_knight_Data\Managed directory. Use a separate local development copy for changes. Do not replace the reference build during qualification.
 请使用 .NET SDK 8.0.428。单独解压 Source.zip，在根目录运行下面的命令。把 MANAGED 换成已在本机生成的 hollow_knight_Data\Managed 目录完整路径。修改版请在独立开发副本测试，不要替换对照版本。
 
-dotnet build SeamlessCoop/SeamlessCoop.csproj -c Release -p:HollowKnightUnity6=true "-p:References=MANAGED" -p:RestoreLockedMode=true
+dotnet build HKMP/HKMP.csproj -c Release -p:HollowKnightUnity6=true "-p:References=MANAGED" -p:RestoreLockedMode=true
 
 The included tooling/player sources document Setup generation in the development workspace. The package builder needs the pinned API and scoped repacker builds, .NET Framework 4.7.2 reference assemblies and the verified local build report. It is not required to compile the mod. The isolated runtime uses hk-modding/api 468f579f25e63da2188f39fe5ece15c25d2854d7 and the game's own Steamworks.NET, Steam native library, Unity and Newtonsoft.Json.
 Use a clean Windows x64 python.org CPython 3.12.10 installation. Populate .local/asset-inspection with the pinned dependencies listed in reader.py (exact wheel versions). The isolated reader uses the TypeTreeGeneratorAPI library from UnitySceneRepacker 2.4.0. The package includes its readable script, minimal module tree and dependency notices. No generated index belongs in the distribution.
@@ -12,3 +12,7 @@ tooling/player 是开发工作区内的安装器源码。打包需要指定版�
 
 For the optional independent updater only, tooling/player/release.py prepare embeds public metadata. Use the matching pin.txt as the SeamlessUpdatePin build property. Changing the companion, public key, platform or endpoints requires a complete trusted Setup. Ed25519 signing is done offline with an external encrypted key. No key or helper is needed for the default and Nexus builds.
 独立渠道如启用更新，可用 tooling/player/release.py prepare 嵌入公开策略，构建时用 SeamlessUpdatePin 指定配套 pin.txt。更改助手、公钥、平台或端点需要可信完整安装包。Ed25519 签名在隔离环境中使用外部加密私钥完成。默认包与 Nexus 包均无需密钥或助手。
+
+Optional character component / 可选角色组件
+Before packaging, place the unchanged upstream v0.8.0 HornetInHallownest-1.5.12620.zip in .local/upstream. The complete URL, SHA-256 and code allowlist are pinned in tooling/player/hornet.py. See THIRD_PARTY.md. Never package a game directory, generated support assemblies, caches or a player profile.
+打包前将原版 v0.8.0 HornetInHallownest-1.5.12620.zip 放到 .local/upstream。下载链接、校验值和文件清单见 tooling/player/hornet.py。不得打包游戏目录、本地生成的程序集、缓存或玩家资料。

@@ -462,12 +462,17 @@ internal class HealthManagerComponent : EntityComponent {
             var source = hit.Source.transform;
             var hero = HeroController.instance;
             // Remote player IDs are ushorts, leaving -1 for the local Knight.
-            int? attacker = (hero && source.IsChildOf(hero.transform)) ||
+            int? attacker = PlayableHero.Forwarded || (hero && source.IsChildOf(hero.transform)) ||
                 hit.Source.GetComponentInParent<OwnedDamageSource>() is { IsLocal: true } ||
                 OwnedSpellEmissions.NativeContact(hit.Source) != null
                 ? -1 : players.FindRemoteAttacker(source);
             var owner = attacker ?? (OwnedContacts.Pending(hit.Source) != null ? -1 : (int?)null);
             if (attacker is >= 0 && !MayDamage(self, (ushort)attacker.Value, players)) return;
+            // Hornet in Hallownest v0.8 HitBridgeModule.SendTakeDamage (MIT)
+            // wakes native sleeping responders before Hit. Only replay it for a
+            // committed remote contact, after personal eligibility was checked.
+            if (attacker is >= 0 && hit.Source.TryGetComponent<OwnedDamageSource>(out var contact) &&
+                contact.VisitorContact) FSMUtility.SendEventToGameObject(self.gameObject, "TAKE DAMAGE");
             var previous = host._attacker;
             host._attacker = owner;
             try {
@@ -492,6 +497,19 @@ internal class HealthManagerComponent : EntityComponent {
         var hp = self.hp;
         if (hp <= 0 || self.isDead) return;
         var use = OwnedContacts.Pending(hit.Source);
+        if (use == null && hit.Source && PlayableHero.Forwarded && (Server.Save.CampaignFiles.Hosting ||
+            Server.Save.CampaignFiles.CharacterBootstrap != null)) {
+            var damage = hit.DamageDealt * hit.Multiplier;
+            if (damage > 0 && damage <= 2 * OwnedContact.Grades) {
+                var grade = Mathf.Max(1, Mathf.RoundToInt(damage)) - 1;
+                var group = hit.AttackType switch { AttackTypes.Nail => 0, AttackTypes.Spell => 1, _ => 2 };
+                use = new OwnedContacts.Use {
+                    Source = hit.Source, Activation = OwnedContacts.NextActivation(), Landed = true,
+                    ContactIndex = grade >= OwnedContact.Grades ? OwnedContact.Upper : 0,
+                    Variant = (byte)(OwnedContact.Visitor + group * OwnedContact.Grades + grade % OwnedContact.Grades)
+                };
+            }
+        }
         var direction = use == null ? 0 : hit.GetActualDirection(self.transform);
         self.hp = System.Math.Max(2, hp); // damageOverride can still subtract one.
         hit.Multiplier = 0f;
@@ -518,6 +536,8 @@ internal class HealthManagerComponent : EntityComponent {
                 ContactIndex = use.Source ? checked(++use.ContactIndex) : 0,
                 Epoch = observed.Epoch, Release = observed.Release, Direction = direction, Variant = use.Variant
             };
+            if (contact.VisitorHit && PlayableHero.HasStatus(contact.Activation))
+                contact.ContactIndex++;
             if (TraceHealth) {
                 var wire = new Networking.Packet.Packet();
                 contact.WriteData(wire);
@@ -731,8 +751,16 @@ internal class HealthManagerComponent : EntityComponent {
     public override void Update(EntityNetworkData data, bool alreadyInSceneUpdate) {
         Logger.Info("Received health manager update");
 
-        if (data.Type == EntityComponentType.OwnedContact && !IsControlled && !alreadyInSceneUpdate) {
+        if (data.Type == EntityComponentType.OwnedContact && !alreadyInSceneUpdate) {
             var contact = OwnedContact.FromAuthorityDispatch(data.Packet);
+            if (contact.VisitorHit && contact.ContactIndex is OwnedContact.Confirmed or OwnedContact.Blocked) {
+                var confirmed = contact.ContactIndex == OwnedContact.Confirmed && !IsTerminal &&
+                    _snapshot != null && contact.Room == _updates.Room && contact.Target == _entityId &&
+                    contact.Epoch == SpawnEpoch && contact.Release == _snapshot.Release;
+                PlayableHero.SettleStatus(confirmed ? _healthManager.Client : null, contact.Activation);
+                return;
+            }
+            if (IsControlled) return;
             if (contact.Receipt <= _contactReceipt || _snapshot == null || IsTerminal ||
                 contact.Epoch != SpawnEpoch || contact.Release != _snapshot.Release) return;
             _contactReceipt = contact.Receipt;

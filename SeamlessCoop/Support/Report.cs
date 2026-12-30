@@ -96,6 +96,16 @@ internal sealed class Report {
     private void Install(string game, StringBuilder output) {
         if (string.IsNullOrEmpty(game)) { output.AppendLine("game=not-located"); return; }
         NoLinks(game);
+        if (Path.GetFileName(game) == "Contents") {
+            var root = Path.Combine(game, "Resources", "Data", "Managed");
+            NoLinks(root);
+            output.AppendLine("game=macOS manual");
+            foreach (var item in new[] { "Assembly-CSharp.dll", "MMHOOK_Assembly-CSharp.dll",
+                         "Mods/SeamlessCoop/HKMP.dll", "Mods/SeamlessCoop/BouncyCastle.Cryptography.dll" })
+                output.AppendLine("check " + Path.GetFileName(item) + "=" + File.Exists(Path.Combine(root, item)));
+            output.AppendLine("check " + ViewIndex.FileName + "=" + CheckViews(root));
+            return;
+        }
         var managed = Path.Combine(game, @"hollow_knight_Data\Managed");
         var mods = Path.Combine(managed, "Mods");
         var receipt = Path.Combine(game, @"SeamlessCoop-Backup\installed.json");
