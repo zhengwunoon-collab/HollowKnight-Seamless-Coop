@@ -31,13 +31,17 @@
 
 Play the original **Hollow Knight** with up to six Knights. Split up to explore, then regroup for a boss. The host keeps the world. Each player keeps their own character, equipment and Geo in that campaign. This unofficial mod is by **NOON**.
 
-Everyone needs their own copy of **Steam Hollow Knight 1.5.12620**, Windows x64, .NET Framework 4.7.2 or newer and the same mod version.
+**Windows** · Each player needs Steam Hollow Knight 1.5.12620, Windows x64, .NET Framework 4.7.2 or newer and the same mod version.
 
 **rc.37** introduces campaign copies and an optional playable Hornet component. [Read the changes](CHANGELOG.md)
 
 ## Install or update
 
-**Already on GitHub rc.30 or rc.35?** At the title screen, open **Seamless Co-op → Mod updates → Download update**, then **Quit and install**. No save needs to be loaded. Back up your profiles first and update the whole group.
+**[Experimental macOS download](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.37)** · Choose the macOS test ZIP on the release page. Follow its README for manual installation and updates. Real Mac hardware validation is pending. Use a separate test account and saves.
+
+**Playing as Hornet for the first time?** Install Silksong locally, remove any standalone Hornet in Hallownest installation, then select Hornet in the full Windows Setup above. The updater will keep the installed component current. Friends playing as the Knight can join without Silksong.
+
+**Updating the core from GitHub rc.36, rc.35 or rc.30?** At the title screen, open **Seamless Co-op → Mod updates → Download update**, then **Quit and install**. No save needs to be loaded. Back up your profiles first and update the whole group.
 
 **Played a private build with the same version number?** Download the full ZIP above, run `Setup.exe` and choose **Update** in the same game folder.
 
