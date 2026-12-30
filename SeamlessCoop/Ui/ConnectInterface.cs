@@ -6,6 +6,7 @@ using Hkmp.Game.Settings;
 using Hkmp.Networking;
 using Hkmp.Networking.Client;
 using Hkmp.Ui.Component;
+using Hkmp.Ui.Resources;
 using Hkmp.Util;
 using UnityEngine;
 using UnityEngine.UI;
@@ -92,7 +93,13 @@ internal class ConnectInterface {
     private ComponentGroup _direct;
     internal Action Back;
     internal bool Connecting { get; private set; }
-    internal void RefreshMask() => _addressInput.RefreshMask();
+    private TextComponent _douyin, _xiaohongshu;
+
+    internal void RefreshLanguage() {
+        _addressInput.RefreshMask();
+        _douyin.SetText(UiManager.Label("creatorDouyin", "zwnoon"));
+        _xiaohongshu.SetText(UiManager.Label("creatorXiaohongshu", "4162386406"));
+    }
 
     // One nickname is shared by the Steam and IP screens. Wire it only to
     // the active screen so an invisible field never captures navigation.
@@ -254,6 +261,26 @@ internal class ConnectInterface {
         _feedbackText = new TextComponent(_connectGroup, new Vector2(960f, 222f),
             new Vector2(1460f, 82f), "", 32, alignment: TextAnchor.MiddleCenter);
         _feedbackText.SetActive(false);
+
+        TextComponent Contact(Sprite icon, float y) {
+            if (icon != null)
+                _ = new ImageComponent(_connectGroup, new Vector2(52f, y), new Vector2(32f, 32f),
+                    icon, raycastTarget: false);
+            var line = new TextComponent(_connectGroup, new Vector2(78f, y), new Vector2(650f, 36f),
+                new Vector2(0f, .5f), "", 22, alignment: TextAnchor.MiddleLeft);
+            line.IgnorePointer();
+            line.SetColor(new Color(.91f, .94f, 1f, .94f));
+            return line;
+        }
+
+        _douyin = Contact(TextureManager.Douyin, 140f);
+        _xiaohongshu = Contact(TextureManager.Xiaohongshu, 100f);
+        var credit = new TextComponent(_connectGroup, new Vector2(36f, 26f), new Vector2(690f, 54f),
+            Vector2.zero, "Instagram @zhengwunoon\ngithub.com/zhengwunoon-collab/HollowKnight-Seamless-Coop",
+            20, alignment: TextAnchor.LowerLeft);
+        credit.IgnorePointer();
+        credit.SetColor(new Color(.82f, .86f, .91f, .86f));
+        RefreshLanguage();
     }
 
     private bool ValidatePort(out int port) {

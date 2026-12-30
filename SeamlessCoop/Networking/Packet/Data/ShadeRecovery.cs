@@ -49,10 +49,13 @@ internal sealed class ShadeChange : IPacketData {
     public ShadeAppearance Appearance;
     public Dictionary<ushort, byte> Loot;
     public NailEconomy Economy;
+    // MatchLevel 8 only. The pool and wallet share generation, sequence, login
+    // and admission. Nonparticipants retain the original v25 layout.
+    internal byte[] Character;
     public bool IsReliable => true;
     public bool DropReliableDataIfNewerExists => false;
     public void WriteData(IPacket p) {
-        p.Write((byte)((byte)Kind | (Loot is { Count: > 0 } ? 0x80 : 0) | (Economy != null ? 0x40 : 0) | (GiftLogin != 0 ? 0x20 : 0)));
+        p.Write((byte)((byte)Kind | (Character != null ? 0x10 : 0) | (Loot is { Count: > 0 } ? 0x80 : 0) | (Economy != null ? 0x40 : 0) | (GiftLogin != 0 ? 0x20 : 0)));
         p.Write(Generation); p.Write(Sequence);
         p.Write(Wallet); p.Write(Pool); p.Write(Limited);
         if (Kind == ShadeChangeKind.Birth) Appearance.WriteData(p);
@@ -62,10 +65,14 @@ internal sealed class ShadeChange : IPacketData {
         }
         if (Economy != null) { p.Write(Economy.Ore); p.Write(Economy.Grade); }
         if (GiftLogin != 0) p.Write(GiftLogin);
+        if (Character != null) {
+            p.Write(checked((ushort)Character.Length));
+            foreach (var b in Character) p.Write(b);
+        }
     }
     public void ReadData(IPacket p) {
         var kind = p.ReadByte();
-        Kind = (ShadeChangeKind)(kind & 0x1f); Generation = p.ReadUInt(); Sequence = p.ReadUInt();
+        Kind = (ShadeChangeKind)(kind & 0x0f); Generation = p.ReadUInt(); Sequence = p.ReadUInt();
         Wallet = p.ReadInt(); Pool = p.ReadInt(); Limited = p.ReadBool();
         if (Kind == ShadeChangeKind.Birth) { Appearance = new ShadeAppearance(); Appearance.ReadData(p); }
         if ((kind & 0x80) != 0) {
@@ -76,6 +83,13 @@ internal sealed class ShadeChange : IPacketData {
         }
         if ((kind & 0x40) != 0) Economy = new NailEconomy(p.ReadInt(), p.ReadByte());
         if ((kind & 0x20) != 0) GiftLogin = p.ReadULong();
+        if ((kind & 0x10) != 0) {
+            var size = p.ReadUShort();
+            if (size is 0 or > Game.Server.Save.CharacterRecord.Limit)
+                throw new FormatException("Invalid member checkpoint");
+            Character = new byte[size];
+            for (int i = 0; i < size; i++) Character[i] = p.ReadByte();
+        }
     }
 }
 

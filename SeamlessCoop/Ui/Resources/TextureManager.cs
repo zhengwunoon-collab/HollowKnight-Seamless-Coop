@@ -35,6 +35,7 @@ internal static class TextureManager {
     /// The network icon sprite.
     /// </summary>
     public static Sprite NetworkIcon;
+    internal static Sprite Douyin, Xiaohongshu;
     internal static readonly Sprite[] Signals = new Sprite[4];
     internal static Sprite SignalTip;
 
@@ -188,6 +189,12 @@ internal static class TextureManager {
                 return;
             case "signal_tip":
                 SignalTip = sprite;
+                return;
+            case "douyin":
+                Douyin = sprite;
+                return;
+            case "xiaohongshu":
+                Xiaohongshu = sprite;
                 return;
             case "network_icon":
                 NetworkIcon = sprite;

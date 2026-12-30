@@ -37,6 +37,9 @@ internal class ServerConnectionManager : ConnectionManager {
     internal bool MatchOffered { get; set; }
     internal bool PeerMatchOffered;
     internal bool RoyalMatchOffered;
+    internal bool CopyOffered;
+    internal bool CharacterSlotOffered;
+    internal bool CharacterRecordOffered;
     internal bool MatchExtrasOffered { get; set; }
     internal bool RoomViewOffered { get; set; }
     internal bool KeyPaymentsOffered { get; set; }

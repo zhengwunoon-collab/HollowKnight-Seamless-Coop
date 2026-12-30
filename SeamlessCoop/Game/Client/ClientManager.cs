@@ -330,6 +330,8 @@ internal partial class ClientManager : IClientManager {
                 Server.Save.ServerSaveData.RestoreWorld(world, name =>
                     campaign.Members.PlayerSaveData.Values.Any(member =>
                         member.PlayerDataEntries.Exists(entry => entry.Name == name && entry.Value is true)));
+                Server.Save.ServerSaveData.ProjectBattleRetries(world, PlayerData.instance.GetBoolInternal,
+                    SaveDataMapping.BattleCleared);
                 SaveDataMapping.Instance.RemoveLegacyPersonalFields(world);
                 // The local host loads a native save plus this overlay, never the guest's CurrentSave.
                 if (local != null) progress.ProjectGrubCharms(world, local);
@@ -396,6 +398,7 @@ internal partial class ClientManager : IClientManager {
         if (_fullSynchronisation) {
             _entityManager.RegisterHooks();
             _saveManager.RegisterHooks();
+            PlayableHero.Register(_entityManager);
             MonoBehaviourUtil.Instance.OnUpdateEvent += CheckProgress;
         }
         
@@ -430,6 +433,7 @@ internal partial class ClientManager : IClientManager {
         if (_fullSynchronisation) {
             _entityManager.DeregisterHooks();
             _saveManager.DeregisterHooks();
+            PlayableHero.Clear();
             MonoBehaviourUtil.Instance.OnUpdateEvent -= CheckProgress;
         }
         
@@ -653,6 +657,7 @@ internal partial class ClientManager : IClientManager {
 
         _autoConnect = false;
         SessionMenu.Host = null;
+        CampaignCopy.Disconnect();
         SessionMenu.Steam = null;
         SessionMenu.Status = null;
         SessionMenu.Spectator = null;
@@ -757,7 +762,19 @@ internal partial class ClientManager : IClientManager {
         }
     }
 
-    private void CheckProgress() => CheckProgress(false);
+    private void CheckProgress() {
+        CheckProgress(false);
+        if (PlayableHero.Current is not { } playable || !_netClient.IsConnected ||
+            _roomVisit == 0 || _netClient.UpdateManager.Room.Visit != _roomVisit ||
+            !global::GameManager.instance.HasFinishedEnteringScene || global::GameManager.instance.IsInSceneTransition ||
+            SceneUtil.IsNonGameplayScene(SceneUtil.GetCurrentSceneName())) return;
+        // The playable character can deactivate the Knight and its Update hook.
+        playable.Publish(_netClient.UpdateManager, _roomVisit, _entityManager.Shades);
+        var body = PlayableHero.Body;
+        if (!body) return;
+        PublishPose(body.transform, true);
+        _mapManager.PublishLocation();
+    }
 
     private void CheckProgress(bool details) {
         var room = _netClient.UpdateManager.Room;
@@ -815,6 +832,12 @@ internal partial class ClientManager : IClientManager {
         _serverSettings.SetAllProperties(serverInfo.ServerSettingsUpdate.ServerSettings);
         // Note whether full synchronisation is enabled
         _fullSynchronisation = serverInfo.FullSynchronisation;
+        byte[] character = null;
+        if (_fullSynchronisation) serverInfo.CurrentSave.SaveData.Remove(Server.Save.CharacterRecord.Index, out character);
+        _entityManager.Shades.CharacterEnabled = character != null;
+        if (_fullSynchronisation && serverInfo.CurrentSave.SaveData.Remove(Server.Save.CampaignFiles.CharacterSlot, out var slot)
+            && slot?.Length == 16 && !_autoConnect)
+            Server.Save.CampaignFiles.SetGuestCharacterCampaign(new Guid(slot), character);
         if (_fullSynchronisation && serverInfo.CurrentSave.SaveData.Remove(PeerRelease.Index, out var peerBuild))
             UpdateClient.ObservePeer(peerBuild);
         _netClient.UpdateManager.BeginConnection();
@@ -1485,12 +1508,15 @@ internal partial class ClientManager : IClientManager {
             ApplyConfirmedNailSoul(self);
         }
 
-        var heroTransform = self.transform;
+        if (!PlayableHero.Body) PublishPose(self.transform, self.cState.onGround);
+    }
+
+    private void PublishPose(Transform heroTransform, bool mayRide) {
         var newPosition = heroTransform.position;
         // Adapted from HKMultiplayerMOD PlayerSync.SendLocalState (MIT, 904ccf0).
         // Native HeroPlatformStick can detach at a stop without a position change.
         var parent = heroTransform.parent;
-        var ridingLift = self.cState.onGround && parent && parent.TryGetComponent<RuinsLift>(out _);
+        var ridingLift = mayRide && parent && parent.TryGetComponent<RuinsLift>(out _);
         // A lost final position leaves a stopped Knight at the wrong location.
         // Reuse the facing refresh, including lift detachment. Turns in between
         // must not postpone the next correction.
@@ -1545,7 +1571,8 @@ internal partial class ClientManager : IClientManager {
 
         // If we do have a HeroController instance, use its values
         if (HeroController.instance) {
-            var transform = HeroController.instance.transform;
+            var body = PlayableHero.Body;
+            var transform = body ? body.transform : HeroController.instance.transform;
             var transformPos = transform.position;
 
             position = new Vector2(transformPos.x, transformPos.y);
@@ -1655,6 +1682,10 @@ internal partial class ClientManager : IClientManager {
             return;
         }
 
+        if (saveUpdate.SaveDataIndex == CampaignCopy.Index) {
+            CampaignCopy.Receive(saveUpdate.Value, _netClient, _modSettings.AuthKey);
+            return;
+        }
         if (saveUpdate.SaveDataIndex == PeerRelease.Index) {
             UpdateClient.ObservePeer(saveUpdate.Value);
             return;

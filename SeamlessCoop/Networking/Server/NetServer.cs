@@ -365,6 +365,12 @@ internal class NetServer : INetServer {
                             item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [2]);
                         client.ConnectionManager.PeerMatchOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [3]);
+                        client.ConnectionManager.CharacterSlotOffered |= values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [6]);
+                        client.ConnectionManager.CharacterRecordOffered |= values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [8]);
+                        client.ConnectionManager.CopyOffered |= values.DataInstances.Exists(item =>
+                            item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [5]);
                         client.ConnectionManager.RoyalMatchOffered |= values.DataInstances.Exists(item =>
                             item is SaveUpdate entry && entry.SaveDataIndex == MatchLevel.Index && entry.Value is [4]);
                         client.ConnectionManager.KeyPaymentsOffered |= values.DataInstances.Exists(item =>

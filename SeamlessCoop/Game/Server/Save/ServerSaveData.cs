@@ -104,6 +104,7 @@ internal partial class ServerSaveData {
     public OrdinaryWorld OrdinaryWorld { get; set; } = new();
     // Shares the authenticated personal-save key. Only the opaque owner ID is for room actors.
     internal Dictionary<string, PersonalShade> Shades { get; set; } = new();
+    internal Dictionary<string, byte[]> Characters { get; set; } = new();
     internal Dictionary<string, EncounterReturn> Returns { get; set; } = new();
     internal bool TeammateShadeRecovery { get; set; } = true;
     internal bool FixedLoot { get; set; }
@@ -314,6 +315,25 @@ internal partial class ServerSaveData {
         SaveDataMapping.Instance.PersistentBoolIndices[new PersistentItemKey {
             Id = NailEconomy.BenchMachine, SceneName = bench.Scene
         }];
+
+    // A native Battle Scene can close after the principal dies but before
+    // the last adds or team wipe. Its local write is not a campaign receipt.
+    // RestoreWorld already paired every committed positive, including legacy
+    // single-sided victories. Only supplement the host's sparse overlay where
+    // BOTH companion flags explicitly say the battle is still outstanding.
+    internal static void ProjectBattleRetries(Dictionary<ushort, byte[]> overlay,
+        System.Func<string, bool> nativeFlag, System.Func<PersistentItemKey, bool> active) {
+        var map = SaveDataMapping.Instance;
+        foreach (var (key, field) in SaveDataMapping.BattleFlags) {
+            if (!overlay.TryGetValue(map.PlayerDataIndices[field], out var value) ||
+                value is not [0] || nativeFlag(field)) continue;
+            var battle = map.PersistentBoolIndices[key];
+            if (overlay.ContainsKey(battle) || !active(key)) continue;
+            overlay[battle] = [0];
+            if (SaveDataMapping.BattleBodies.TryGetValue(key, out var body) && active(body))
+                overlay.TryAdd(map.PersistentBoolIndices[body], [0]);
+        }
+    }
 
     // Both the local host (native campaign load) and the server (encoded
     // records) need these results before any room controllers read them.

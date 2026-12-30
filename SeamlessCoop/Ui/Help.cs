@@ -26,8 +26,10 @@ internal sealed class Help {
         if (Pending) return;
         _message = null;
         _save = null;
-        var game = Path.GetDirectoryName(Application.dataPath);
+        var mac = Application.platform == RuntimePlatform.OSXPlayer;
+        var game = mac ? Application.dataPath : Path.GetDirectoryName(Application.dataPath);
         var native = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            mac ? "Library/Logs/Team Cherry/Hollow Knight" :
             @"AppData\LocalLow\Team Cherry\Hollow Knight");
         var steam = SessionMenu.Steam;
         var sample = new LiveStatus {

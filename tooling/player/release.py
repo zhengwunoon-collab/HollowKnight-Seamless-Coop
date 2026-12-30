@@ -80,7 +80,10 @@ def companion(out, config, harness=None):
     return binary
 
 
-def pack(source, out, key, config, version, notes, expires):
+CHARACTER = ('HornetInHallownest.dll', 'UnitySceneRepacker.Bindings.dll', 'unityscenerepacker.dll')
+
+
+def pack(source, out, key, config, version, notes, expires, component=None):
     from cryptography.hazmat.primitives import serialization
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     if base64.b64encode(public).decode() != config['Key']:
@@ -115,7 +118,24 @@ def pack(source, out, key, config, version, notes, expires):
     (folder/'release.signed').write_bytes(index)
     offline = out/f'SeamlessCoop-{version}.scupdate'
     offline.write_bytes(struct.pack('<I', len(index)) + index + b''.join(entries))
-    checks = [offline, *sorted(folder.iterdir())]
+    if component:
+        if set(component) != set(CHARACTER):
+            raise ValueError('Invalid component payload')
+        manifest = ['SeamlessCoop/Hornet/1', sha256(payload)]
+        for name in CHARACTER:
+            data = component[name]
+            if not 1 <= len(data) <= 64 * 1024 * 1024:
+                raise ValueError(name)
+            digest = sha256(data)
+            manifest.append(f'{name} {len(data)} {digest}')
+            (folder/(digest + '.bin')).write_bytes(data)
+        body = ('\n'.join(manifest) + '\n').encode('ascii')
+        hero = base64.b64encode(key.sign(body)) + body
+        (folder/'hornet.signed').write_bytes(hero)
+        extended = out/f'SeamlessCoop-Hornet-{version}.scupdate'
+        extended.write_bytes(offline.read_bytes() + struct.pack('<I', len(hero)) + hero +
+                             b''.join(component[n] for n in CHARACTER))
+    checks = [*sorted(out.glob('*.scupdate')), *sorted(folder.iterdir())]
     (out/'SHA256SUMS.txt').write_bytes(''.join(
         f'{sha256(f.read_bytes())}  {f.relative_to(out).as_posix()}\n' for f in checks).encode())
     return offline
@@ -191,7 +211,11 @@ $clear = [Security.Cryptography.ProtectedData]::Unprotect($encrypted, $null, 'Cu
     key = serialization.load_pem_private_key(file.read_bytes(), password)
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError('An Ed25519 key is required')
-    pack(args.source, args.out, key, config, args.version, json.loads(args.notes.read_bytes()), args.expires)
+    from hornet import payload
+    component = payload(ROOT)
+    if {n: sha256(data) for n, data in component.items()} != plan.get('hornet'):
+        raise ValueError('Component differs from the approved installer')
+    pack(args.source, args.out, key, config, args.version, json.loads(args.notes.read_bytes()), args.expires, component)
 
 
 if __name__ == '__main__':

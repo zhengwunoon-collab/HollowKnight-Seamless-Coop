@@ -38,6 +38,10 @@ internal class ModSaveFile {
 
         foreach (var authKey in PlayerSaveData.Keys) {
             serverSaveData.PlayerSaveData[authKey] = EncodeUtil.ConvertToServerSaveData(PlayerSaveData[authKey]);
+            if (PlayerSaveData[authKey].Character is { } character) {
+                if (CharacterRecord.Read(character) == null) throw new System.IO.InvalidDataException();
+                serverSaveData.Characters[authKey] = character;
+            }
             if (PlayerSaveData[authKey].ShadeRecovery is {} shade)
                 serverSaveData.Shades[authKey] = shade;
             if (PlayerSaveData[authKey].Return is { Kind: ReturnKind.Victory or ReturnKind.Wake or ReturnKind.Personal } pending)
@@ -62,6 +66,7 @@ internal class ModSaveFile {
             var saveData = EncodeUtil.ConvertFromServerSaveData(playerSaveData[authKey]);
             serverSaveData.Shades.TryGetValue(authKey, out var shade);
             saveData.ShadeRecovery = shade;
+            if (serverSaveData.Characters.TryGetValue(authKey, out var character)) saveData.Character = character;
             if (serverSaveData.Returns.TryGetValue(authKey, out var pending)) saveData.Return = pending;
             // Store the entries in the player save data dictionary of the instance
             modSaveFile.PlayerSaveData[authKey] = saveData;
@@ -74,6 +79,9 @@ internal class ModSaveFile {
     /// Serializable save data that contains PlayerData and SceneData similar to the HK save file.
     /// </summary>
     public class SaveData {
+        [JsonProperty("characterV1", NullValueHandling = NullValueHandling.Ignore)]
+        internal byte[] Character { get; set; }
+
         [JsonProperty("shadeRecoveryV1", NullValueHandling = NullValueHandling.Ignore)]
         public PersonalShade ShadeRecovery { get; set; }
 

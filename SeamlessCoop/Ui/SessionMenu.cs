@@ -37,6 +37,7 @@ internal sealed partial class SessionMenu : GameStyledMenu {
     private Text _link, _latency, _progress;
     private bool _checking;
     private MenuButton _statusButton, _readyButton;
+    private MenuButton _heroButton;
     private Text _readiness, _memberStatus;
     private const int CombatReplyPage = 9;
     private MenuButton _combatButton, _declineButton;
@@ -316,8 +317,13 @@ internal sealed partial class SessionMenu : GameStyledMenu {
         _readiness = AddText(status, string.Empty, 32);
         _memberStatus = AddText(status, string.Empty, 30);
         _memberStatus.GetComponent<LayoutElement>().preferredHeight = 226;
-        _readyButton = AddButton(status, Label("readyNow"), ToggleReady, 34);
-        AddButton(status, Label("netAdvanced"), () => ShowPage(DiagnosticsPage), 34);
+        var actions = AddRow(status, "Ready and hero", 84);
+        _readyButton = AddButton(actions, Label("readyNow"), ToggleReady, 32, 640);
+        _heroButton = AddButton(actions, Label("chooseHornet"), SelectHero, 32, 720);
+        var tools = AddRow(status, "Room tools", 84);
+        AddButton(tools, Label("netAdvanced"), () => ShowPage(DiagnosticsPage), 32, 680);
+        AddButton(tools, Label("branchTitle"), OpenCopy, 32, 680);
+        BuildCopy();
         var advanced = NewPage(DiagnosticsPage);
         _link = AddText(advanced, string.Empty, 32);
         _latency = AddText(advanced, string.Empty, 32);
@@ -505,6 +511,29 @@ internal sealed partial class SessionMenu : GameStyledMenu {
         if (gm && gm.isPaused && !gm.IsInSceneTransition) gm.StartCoroutine(gm.PauseGameToggle());
     }
 
+    private void SelectHero() {
+        if (Busy || CurrentPage != StatusPage) return;
+        if (PlayableHero.Current is not { CanSwitch: true } actor || PlayerData.instance.atBench) {
+            _readiness.text = Label(PlayableHero.Current?.CanSwitch == true ? "standToSwitch" : "hornetMissing");
+            _nextRefresh = Time.unscaledTime + 5;
+            return;
+        }
+        var gm = global::GameManager.instance;
+        if (!actor.SafeToSwitch(true)) {
+            _readiness.text = Label("switchUnsafe");
+            _nextRefresh = Time.unscaledTime + 5;
+            return;
+        }
+        gm.StartCoroutine(SwitchAfterPause(gm, actor));
+    }
+
+    private static IEnumerator SwitchAfterPause(global::GameManager gm, PlayableHero actor) {
+        var before = actor.IsHornet;
+        yield return gm.PauseGameToggle();
+        // PressSwitchBind rechecks both actors and this visit after the pause fade.
+        if (PlayableHero.Current == actor && actor.IsHornet == before) actor.Switch();
+    }
+
     private void ShowStatus() {
         if (Busy || Status?.Supported != true) return;
         Status.Query();
@@ -530,6 +559,8 @@ internal sealed partial class SessionMenu : GameStyledMenu {
                 ? Label("frameStats", sample.Ack, sample.Slow) : string.Empty;
         }
         var view = Status.View;
+        if (CurrentPage == StatusPage)
+            SetButtonText(_heroButton, Label(PlayableHero.Current?.IsHornet == true ? "chooseKnight" : "chooseHornet"));
         _readyButton.gameObject.SetActive(view != null);
         _memberStatus.text = string.Empty;
         _readiness.text = Label("roomPending");
@@ -751,6 +782,7 @@ internal sealed partial class SessionMenu : GameStyledMenu {
         else if (_directReply) ResumePlay();
         else if (CurrentPage == CombatReplyPage) ShowPage(PartnersPage);
         else if (CurrentPage == HelpPage) ShowPage(DiagnosticsPage);
+        else if (CurrentPage == CopyPage) CloseCopy();
         else if (CurrentPage == DiagnosticsPage) ShowPage(StatusPage);
         else if (CurrentPage is GearPage or CodePage or RemovePage or StatusPage) {
             ClearHostPage();
@@ -790,6 +822,7 @@ internal sealed partial class SessionMenu : GameStyledMenu {
         Screen.title.GetComponent<Text>().text = Label(CurrentPage switch {
             CombatReplyPage => _decisionId != 0 ? "choiceTitle" : "combatInvitation",
             StatusPage => "roomPage",
+            CopyPage => "branchTitle",
             DiagnosticsPage => "netAdvanced",
             HelpPage => "helpFeedback",
             AmountPage or ConfirmPage => "giveGeo",
@@ -835,6 +868,7 @@ internal sealed partial class SessionMenu : GameStyledMenu {
         if (CurrentPage == HelpPage && _helpPending && _help?.Pending == false) DrawHelp();
         if (Time.unscaledTime >= _nextRefresh) {
             _nextRefresh = Time.unscaledTime + 0.25f;
+            if (CurrentPage == CopyPage) CheckCopy();
             if (_decisionId != 0) {
                 RefreshDecision();
                 return;

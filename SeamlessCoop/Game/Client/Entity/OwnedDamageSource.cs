@@ -16,6 +16,7 @@ namespace Hkmp.Game.Client.Entity;
 internal sealed class OwnedDamageSource : MonoBehaviour {
     internal ushort? Owner;
     internal uint AdmittedSpell;
+    internal bool VisitorContact;
     private bool _local;
     internal bool IsLocal => _local;
     internal static int? TickOwner { get; private set; }
@@ -207,6 +208,22 @@ internal static class OwnedContacts {
     }
 
     internal static void Apply(HealthManager target, OwnedContact contact) {
+        if (contact.VisitorHit) {
+            var code = contact.Variant - OwnedContact.Visitor;
+            var visitor = new GameObject("Visitor contact");
+            visitor.transform.position = target.transform.position;
+            OwnedDamageSource.Bind(visitor, contact.Owner).VisitorContact = true;
+            try {
+                target.Hit(new HitInstance {
+                    Source = visitor, DamageDealt = contact.VisitorDamage,
+                    AttackType = (code / OwnedContact.Grades) switch {
+                        0 => AttackTypes.Nail, 1 => AttackTypes.Spell, _ => AttackTypes.Generic
+                    },
+                    Direction = contact.Direction, Multiplier = 1f, MagnitudeMultiplier = 1f
+                });
+            } finally { Object.Destroy(visitor); }
+            return;
+        }
         if (contact.Variant is OwnedContact.Pellet or OwnedContact.ShamanPellet) {
             // Native SpellFluke.DoDamage already resolved the collider or its ancestor on the
             // caster. Recheck the receiving enemy's native protection at settlement.

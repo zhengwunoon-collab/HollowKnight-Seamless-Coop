@@ -49,7 +49,7 @@ internal static class GameFiles {
         return null;
     }
 
-    private static List<string> SteamLibraries() {
+    internal static List<string> SteamLibraries() {
         var roots = new List<string>();
         AddRegistryValue(roots, RegistryHive.CurrentUser, @"Software\Valve\Steam", "SteamPath");
         AddRegistryValue(roots, RegistryHive.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath");

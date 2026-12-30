@@ -3,6 +3,8 @@ Source build / 源码构建
 Use .NET SDK 8.0.428. Extract Source.zip separately and run the command below from its root. Replace MANAGED with the full path to your own prepared hollow_knight_Data\Managed directory. Use a separate local development copy for changes. Do not replace the reference build during qualification.
 请使用 .NET SDK 8.0.428。单独解压 Source.zip，在根目录运行下面的命令。把 MANAGED 换成已在本机生成的 hollow_knight_Data\Managed 目录完整路径。修改版请在独立开发副本测试，不要替换对照版本。
 
+See BUILD.md for reproducible GitHub and offline builds. 复现构建请按 BUILD.md 设置环境变量和更新助手。
+
 dotnet build SeamlessCoop/SeamlessCoop.csproj -c Release -p:HollowKnightUnity6=true "-p:References=MANAGED" -p:RestoreLockedMode=true
 
 The included tooling/player sources document Setup generation in the development workspace. The package builder needs the pinned API and scoped repacker builds, .NET Framework 4.7.2 reference assemblies and the verified local build report. It is not required to compile the mod. The isolated runtime uses hk-modding/api 468f579f25e63da2188f39fe5ece15c25d2854d7 and the game's own Steamworks.NET, Steam native library, Unity and Newtonsoft.Json.

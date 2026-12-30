@@ -101,6 +101,10 @@ internal class MapManager : IMapManager {
     private void HeroControllerOnUpdate(On.HeroController.orig_Update orig, HeroController self) {
         // Execute the original method
         orig(self);
+        if (!PlayableHero.Body) PublishLocation();
+    }
+
+    internal void PublishLocation() {
 
         // If we are not connect, we don't have to send anything
         if (!_netClient.IsConnected) {
@@ -231,7 +235,8 @@ internal class MapManager : IMapManager {
                 -1f
             );
         } else {
-            var playerPosition = HeroController.instance.gameObject.transform.position;
+            var body = PlayableHero.Body;
+            var playerPosition = body ? body.transform.position : HeroController.instance.transform.position;
 
             var originOffsetX = ReflectionHelper.GetField<GameMap, float>(gameMap, "originOffsetX");
             var originOffsetY = ReflectionHelper.GetField<GameMap, float>(gameMap, "originOffsetY");

@@ -415,6 +415,7 @@ internal class PlayerManager {
     /// </summary>
     /// <param name="playerData">The player data of the player.</param>
     private void RecyclePlayerByData(ClientPlayerData playerData) {
+        playerData.PresentVisitor(false);
         Entity.MatchView.Forget(playerData);
         ForgetSurroundings(playerData.Id);
         // First reset the player

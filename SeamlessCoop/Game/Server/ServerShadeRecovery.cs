@@ -89,6 +89,9 @@ internal abstract partial class ServerManager {
     private void OnShadeChange(ushort id, ShadeChange data) {
         if (!ServerSaveData.TeammateShadeRecovery || !_playerData.TryGetValue(id, out var peer) ||
             peer.PendingAdmission || data.Sequence <= peer.ShadeSequence || data.GiftLogin != peer.Gifts.Login || data.Pool is < 0 or > 9999999) return;
+        var character = data.Character != null ? CharacterRecord.Read(data.Character) : null;
+        if (data.Character != null && (!peer.CharacterRecords || character == null ||
+            data.Kind is ShadeChangeKind.Summon or ShadeChangeKind.Reveal)) return;
         // Add even gifts whose delivery is still in flight. Client snapshots exclude applied gifts.
         var wallet = (long)data.Wallet + peer.Gifts.Net;
         if (wallet is < 0 or > GeoGift.Limit) return;
@@ -158,6 +161,17 @@ internal abstract partial class ServerManager {
                        life?.Status == ShadeStatus.Recovered && data.Limited) return;
         }
         WritePersonal(member, "geo", data.Wallet);
+        if (character != null) {
+            // Same lock and all existing admission, economy and replay checks.
+            ServerSaveData.Characters[member] = data.Character;
+            peer.ActiveVisitor = (bool)character["active"];
+            MemberSaveDue = true;
+            // Coalescing hint only. Never acknowledge disk persistence here.
+            var receipt = new byte[12];
+            BitConverter.GetBytes(data.GiftLogin).CopyTo(receipt, 0);
+            BitConverter.GetBytes(data.Sequence).CopyTo(receipt, 8);
+            _netServer.GetUpdateManagerForClient(id)?.SetSaveUpdate(CharacterRecord.Index, receipt);
+        }
         if (data.Economy is {} accepted) {
             peer.NailEconomyActive = true;
             WritePersonal(member, "ore", accepted.Ore);

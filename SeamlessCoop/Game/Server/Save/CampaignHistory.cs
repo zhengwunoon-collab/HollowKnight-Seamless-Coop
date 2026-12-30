@@ -134,6 +134,7 @@ internal static class CampaignHistory {
         private readonly int? _paidNail;
         private readonly string _owner;
         private readonly Guid _id;
+        private readonly Guid _family;
 
         internal Commit(string text, JObject document) {
             Text = text;
@@ -141,8 +142,9 @@ internal static class CampaignHistory {
             _native = CharacterSummary.From(native);
             _owner = (string) document["CampaignOwner"];
             Guid.TryParse((string) document["CampaignId"], out _id);
+            Guid.TryParse((string) document["CopyFamily"], out _family);
             _members = ((JObject) document["Members"]["playerSaveData"]).Properties().ToDictionary(
-                p => p.Name, p => CharacterSummary.From((JObject) p.Value["playerData"]), StringComparer.Ordinal);
+                p => BranchKey.For(_family, p.Name), p => CharacterSummary.From((JObject) p.Value["playerData"]), StringComparer.Ordinal);
             if (document["Members"]["fixedLootV1"] is JValue { Value: true } && NailGrade(native) != null)
                 _paidNail = NailGrade(document["Members"]["playerSaveData"][_owner]?["playerData"]);
         }
@@ -171,6 +173,11 @@ internal static class CampaignHistory {
             var doc = Document(Text, slot);
             if (doc == null || !Guid.TryParse((string)doc["CampaignId"], out var id) || id != campaign) return null;
             var players = (JObject)doc["Members"]["playerSaveData"];
+            var alias = BranchKey.For(_family, member);
+            if (alias != member && players[alias] is JObject retained && players[member] == null) {
+                players.Remove(alias);
+                players[member] = retained;
+            }
             if (players[member] is not JObject target) {
                 // A first admission can precede the next ordinary campaign save.
                 target = JObject.FromObject(Util.EncodeUtil.ConvertFromServerSaveData(personal), serializer);

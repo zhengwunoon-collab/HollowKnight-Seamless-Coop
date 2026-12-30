@@ -70,6 +70,10 @@ internal class ModServerManager : ServerManager {
             lock (_roomLock) {
                 // A regular host save can collect a pending request too.
                 if (MemberSaveDue) TakeMemberSave();
+                if (Client.PlayableHero.Current?.CaptureCharacter() is { } character &&
+                    (!ServerSaveData.FixedLoot || CharacterRecord.SamePool(
+                        ServerSaveData.Characters.TryGetValue(_modSettings.AuthKey, out var previous) ? previous : null, character)))
+                    ServerSaveData.Characters[_modSettings.AuthKey] = character;
                 return new CampaignSave {
                     Native = native,
                     SplitGodhome = true,
@@ -127,6 +131,8 @@ internal class ModServerManager : ServerManager {
     /// <param name="fullSynchronisation">Whether full synchronisation is enabled.</param>
     private void OnRequestServerStartHost(int port, bool fullSynchronisation) {
         _managedCampaign = fullSynchronisation && CampaignFiles.Hosting;
+        ServerSaveData.BranchFamily = _managedCampaign ? CampaignFiles.Family : System.Guid.Empty;
+        if (!_managedCampaign) ServerSaveData.Characters.Clear();
         MemberSaveDue = false;
         // Resolve the sender's language on the game thread, before network callbacks.
         LegacyGuestNotice = _managedCampaign && _modSettings.AutoCheckUpdates && PeerRelease.Offer != null
@@ -140,6 +146,7 @@ internal class ModServerManager : ServerManager {
             ServerSaveData.PlayerSaveData = saved.PlayerSaveData;
             ServerSaveData.OrdinaryWorld = saved.OrdinaryWorld;
             ServerSaveData.Shades = saved.Shades;
+            ServerSaveData.Characters = saved.Characters;
             ServerSaveData.Returns = saved.Returns;
             ServerSaveData.TeammateShadeRecovery = saved.TeammateShadeRecovery;
             ServerSaveData.GlobalSaveData = record == null

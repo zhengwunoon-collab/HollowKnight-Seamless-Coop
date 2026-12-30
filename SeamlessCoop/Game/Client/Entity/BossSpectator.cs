@@ -394,7 +394,21 @@ internal sealed partial class BossSpectator {
                 LocateWarrior(body, Speaker(content));
             } else if (BossRoster.NativeBattle(_singleRoom)) {
                 LocateNativeActor(body);
-                if (_starter) _starter.SetState(_singleRoom is BossRoster.GruzRoom or BossRoster.MawlekRoom ? "Detect" : "Init");
+                if (_starter) {
+                    var detect = _singleRoom is BossRoster.GruzRoom or BossRoster.MawlekRoom;
+                    // The native controller can mark the battle before the adds
+                    // are cleared. A validated retry must also reset what the
+                    // controller will persist on exit, not just the live actor.
+                    if (detect && !progress.Activated &&
+                        _starter.FsmVariables.FindFsmBool("Activated") is { Value: true } activated &&
+                        SaveDataMapping.BattleFlags.TryGetValue(SaveDataMapping.BattleKey(_singleRoom), out var field) &&
+                        !PlayerData.instance.GetBoolInternal(field) &&
+                        _starter.TryGetComponent<PersistentBoolItem>(out var persistence)) {
+                        activated.Value = false;
+                        persistence.SaveState();
+                    }
+                    _starter.SetState(detect ? "Detect" : "Init");
+                }
             } else LocateGuardian(body.LocateMyFSM("Beam Miner"));
             BindMembers(content, entities.Values);
             return;
@@ -877,6 +891,8 @@ internal sealed partial class BossSpectator {
 
     internal ClientPlayerData Watching { get; private set; }
     internal bool ShowingSpectatorControls => _spectatorHud.Visible;
+    // Includes the interval before the roster arrives and the death handoff even with no HUD.
+    internal bool LocalParticipation => _client.UpdateManager.Admitted || _carryingDeath;
     private CameraTarget _view;
     private Transform _originalFollow;
     private CameraLockArea[] _cameraAreas;

@@ -9,15 +9,30 @@ internal sealed class OrdinaryWorld {
     public uint Rest { get; set; }
     public Dictionary<string, Dictionary<ushort, SpawnLife>> Scenes { get; set; } = new();
 
-    public Dictionary<ushort, SpawnLife> Baseline(string scene) =>
-        Scenes.TryGetValue(scene, out var lives) ? new Dictionary<ushort, SpawnLife>(lives) : new();
+    // The seven authored Gruzzers report to Battle Control. Keep their wire
+    // IDs, but a wounded or dead brood belongs to this attempt, never a bench.
+    private static readonly HashSet<ushort> Brood = new(OrdinarySpawnCatalog.Paths[BossRoster.GruzRoom]
+        .Where(p => p.Key.StartsWith("_Enemies/Fly Spawn/", System.StringComparison.Ordinal))
+        .Select(p => (ushort)(OrdinarySpawnCatalog.Authored | p.Value)));
+
+    public Dictionary<ushort, SpawnLife> Baseline(string scene) {
+        if (!Scenes.TryGetValue(scene, out var lives)) return new();
+        var copy = new Dictionary<ushort, SpawnLife>(lives);
+        // Copy() also uses this path on import. Discard only old T18 entries,
+        // preserving native battle completion and unrelated enemies.
+        if (scene == BossRoster.GruzRoom)
+            foreach (var id in Brood) copy.Remove(id);
+        return copy;
+    }
 
     public SpawnLife Life(string scene, ushort id) =>
         Scenes.TryGetValue(scene, out var lives) && lives.TryGetValue(id, out var life) ? life : default;
 
-    public void Record(string scene, ushort id, SpawnLife life) {
+    public bool Record(string scene, ushort id, SpawnLife life) {
+        if (scene == BossRoster.GruzRoom && Brood.Contains(id)) return false;
         if (!Scenes.TryGetValue(scene, out var lives)) Scenes.Add(scene, lives = new());
         lives[id] = life;
+        return true;
     }
 
     public Dictionary<string, ushort[]> Refresh() {

@@ -10,6 +10,7 @@ import sys
 import zipfile
 
 from guides import render, VERSION
+from hornet import payload as hornet_payload
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -62,6 +63,8 @@ def compile_setup(test, manual=False):
                            *sorted((ROOT/'SeamlessCoop/Support').glob('*.cs'))])
         diagnostic.append(identity('Diagnostics'))
         subprocess.run(diagnostic, cwd=ROOT, check=True, env=dict(os.environ, DOTNET_ROOT=str(SDK)))
+    for logo in ('douyin.png', 'xiaohongshu.png'):
+        command.append('/resource:' + str(ROOT/'SeamlessCoop/Ui/Resources/Images'/logo) + ',' + logo)
     command.append(identity('Setup'))
     command.extend(['/define:INSTALL_TOOL', ROOT/'SeamlessCoop/Support/LastOperation.cs', ROOT/'SeamlessCoop/Support/ViewIndex.cs',
                     *sorted(HERE.glob('*.cs'))])
@@ -135,6 +138,8 @@ def build():
         raise ValueError('Compile the matching companion pin first')
     plan = prepare_payload(FILES)
     strip_local_pdb_paths(plan)
+    optional = hornet_payload(ROOT)
+    plan['hornet'] = {n: digest(raw) for n, raw in optional.items()}
     plan['version'] = VERSION
     if 'updatePin' in builds:
         shutil.copyfile(agent, FILES/'Mod/SeamlessUpdate.exe')
@@ -145,6 +150,8 @@ def build():
                      if n.startswith(('Build/', 'Mod/', 'Runtime/'))}
     reader, notices = view_reader()
     common.update(notices)
+    for n in ('docs/licenses/HornetInHallownest.txt', 'docs/licenses/unity-scene-repacker.txt'):
+        common[n] = (ROOT/n).read_bytes()
     for path, content in sorted(reader.items()):
         name = 'Build/Reader/' + path
         (FILES/name).parent.mkdir(parents=True, exist_ok=True)
@@ -160,6 +167,9 @@ def build():
         (OUT/'plan.json').write_text(json.dumps(plan, sort_keys=True), encoding='ascii')
     if '--test' in sys.argv:
         compile_setup(True)
+        (FILES/'Hornet').mkdir(exist_ok=True)
+        for name, code in optional.items():
+            (FILES/'Hornet'/name).write_bytes(code)
         return
     subprocess.run([sys.executable, ROOT/'tests/phase5/localization.py'], check=True, cwd=ROOT)
     for name in ['LICENSE', 'THIRD_PARTY.md']:
@@ -172,7 +182,7 @@ def build():
         common[f'Guides/Readme-{language}.txt'] = guide
         checks[f'Qualification/Steam-{language}.txt'] = checklist
     sources = subprocess.check_output(['git', '-c', 'core.quotePath=false', 'ls-files', '-c',
-                                       '--', 'SeamlessCoop', 'tooling/player', 'tooling/steam_qualification/Collect.cs',
+                                       '--', 'HKMP', 'tooling/player', 'tooling/steam_qualification/Collect.cs',
                                        'tooling/steam_qualification/package.py'], cwd=ROOT).decode().splitlines()
     with zipfile.ZipFile(OUT/'Source.zip', 'w') as src:
         emit(src, 'BUILD.txt', (HERE/'BUILD.txt').read_bytes())
@@ -182,7 +192,7 @@ def build():
             if any(key in name.lower() for key in ('privatekey', 'private-key', 'secret', 'credentials', 'policy.json', 'pin.txt')):
                 raise ValueError('Non-source material')
             if Path(name).suffix not in ('', '.csproj', '.cs', '.props', '.json', '.png', '.dat', '.md', '.py', '.txt'):
-                if not re.fullmatch(r'SeamlessCoop/Ui/Resources/Images/signal_(rally|heal|attack|question|tip)\.svg', name):
+                if not re.fullmatch(r'HKMP/Ui/Resources/Images/signal_(rally|heal|attack|question|tip)\.svg', name):
                     raise ValueError(name)
             content = (ROOT/name).read_bytes()
             if (ROOT/name).is_symlink() or any(line.startswith(b'-----BEGIN ') and b'PRIVATE KEY' in line
@@ -196,6 +206,8 @@ def build():
         common['Source.zip'] = (OUT/'Source.zip').read_bytes()
     for mode in (['Setup', 'Manual'] if '--manual' in sys.argv else ['Setup']):
         entries = dict(common)
+        prefix = 'Platform/' if mode == 'Manual' else ''
+        entries.update({prefix + 'Hornet/' + n: value for n, value in optional.items()})
         entries['Diagnostics.exe'] = (FILES/'Diagnostics.exe').read_bytes()
         if mode == 'Setup':
             entries.update(payload)

@@ -174,7 +174,10 @@ internal sealed class ObservationClient : ClientAddon {
         }
     }
 
-    private static string IndexPath => Path.Combine(Application.dataPath, "Managed", ViewIndex.FileName);
+    // Same roots as Modding.ModLoader. Asset offsets belong to this installation.
+    private static string DataRoot => Application.platform == RuntimePlatform.OSXPlayer
+        ? Path.Combine(Application.dataPath, "Resources", "Data") : Application.dataPath;
+    private static string IndexPath => Path.Combine(DataRoot, "Managed", ViewIndex.FileName);
     private Dictionary<string, (long Offset, int Size)> _index;
 
     private BinaryReader Open(string name) {
@@ -247,7 +250,7 @@ internal sealed class ObservationClient : ClientAddon {
         int size = input.ReadInt32(), width = input.ReadInt32(), height = input.ReadInt32();
         if (_atlas.TryGetValue((file, offset), out var existing)) return existing;
         var path = file == -1 ? "resources.assets.resS" : $"sharedassets{file}.assets.resS";
-        using var game = new BinaryReader(File.OpenRead(Path.Combine(Application.dataPath, path)));
+        using var game = new BinaryReader(File.OpenRead(Path.Combine(DataRoot, path)));
         if (!ValidAtlas(format, width, height, size)) {
             // Some optional pose sheets in existing indexes exceed the allocation budget.
             if (optionalPose && (width > 4096 || height > 4096)) return null;
@@ -335,7 +338,7 @@ internal sealed class ObservationClient : ClientAddon {
             yield return true;
         }
         using var input = Open(room + ".view") ?? throw new InvalidDataException();
-        using var game = new BinaryReader(File.OpenRead(Path.Combine(Application.dataPath, "resources.assets.resS")));
+        using var game = new BinaryReader(File.OpenRead(Path.Combine(DataRoot, "resources.assets.resS")));
         if (input.ReadUInt32() != 0x4232324d || input.ReadInt64() != game.BaseStream.Length)
             throw new InvalidDataException("Mismatched local art index");
         var count = input.ReadInt32();

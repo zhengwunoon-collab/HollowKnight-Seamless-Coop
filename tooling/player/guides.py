@@ -20,13 +20,14 @@ def render():
     for index, code in enumerate(LANGUAGES):
         # Retain the detailed local recovery notes and route log examples in
         # the two original manuals. Keep new guides in one aligned table.
-        if code in ('EN', 'ZH'):
-            yield code, *((HERE/f'{stem}-{code}.txt').read_bytes().replace(b'@VERSION', VERSION.encode())
-                          for stem in ('Readme', 'Steam'))
-            continue
-
         def text(key):
             return re.sub(r'@([a-zA-Z0-9]+)', lambda m: labels[m[1]][index], guide[key][index])
+
+        if code in ('EN', 'ZH'):
+            manual, checklist = ((HERE/f'{stem}-{code}.txt').read_bytes().replace(b'@VERSION', VERSION.encode())
+                                 for stem in ('Readme', 'Steam'))
+            yield code, manual + ('\r\n' + text('heroOption') + '\r\n').encode('utf-8'), checklist
+            continue
 
         def heading(key):
             title = text(key)
@@ -38,7 +39,7 @@ def render():
         title = labels['title'][index] + f' · {VERSION} · Windows · Steam 1.5.12620'
         manual = document([
             title, heading('install'), text('close'), text('setup'), text('offlineUpdate'), text('githubUpdate'),
-            text('manual'), text('conflict'),
+            text('manual'), text('conflict'), text('heroOption'),
             text('saves') + '\n' + r'%LOCALAPPDATA%\SeamlessCoopSteam\Profile', text('privacy'), text('help'),
             heading('play'), text('host'), text('join'), text('party'), text('options'),
             text('map'), labels['signals'][index] + '\n' + '  ·  '.join(

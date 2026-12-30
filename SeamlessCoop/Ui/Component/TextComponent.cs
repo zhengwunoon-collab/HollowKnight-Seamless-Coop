@@ -72,6 +72,8 @@ internal class TextComponent : Component, ITextComponent {
 
     internal void UsePlainText() => _textObject.supportRichText = false;
 
+    internal void IgnorePointer() => _textObject.raycastTarget = false;
+
     /// <inheritdoc />
     public void SetText(string text) {
         _textObject.text = text;

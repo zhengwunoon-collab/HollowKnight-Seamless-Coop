@@ -19,6 +19,8 @@ namespace Hkmp.Game.Server.Save;
 // HKMP supplies the authoritative member records and bootstraps the guest in memory.
 internal sealed class CampaignSave {
     public Guid CampaignId { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public Guid CopyFamily { get; set; }
     public int CampaignSlot { get; set; }
     public string CampaignOwner { get; set; }
     public bool AllowMatchHost { get; set; }
@@ -67,7 +69,7 @@ internal sealed class CampaignSave {
     }
 }
 
-internal static class CampaignFiles {
+internal static partial class CampaignFiles {
     private const int CoopSlot = -1;
     internal const int Slots = 4;
     private static Guid _id;
@@ -140,6 +142,20 @@ internal static class CampaignFiles {
             return false;
         }
     }
+
+    // Bootstrap is scoped to the authenticated member, never the other players' sidecars.
+    internal static byte[] CharacterBootstrap { get; private set; }
+    internal const ushort CharacterSlot = ushort.MaxValue - 19;
+    internal static Guid CharacterCampaign => Active ? _id : Guid.Empty;
+
+    internal static void SetGuestCharacterCampaign(Guid id, byte[] character) {
+        if (!_guest || Hosting || _id != Guid.Empty) return;
+        _id = id;
+        CharacterBootstrap = character;
+    }
+
+    internal static string CharacterFile(Guid id, bool host) =>
+        Path.Combine(ProfileDirectory, "SeamlessCoop", "Characters", (host ? "host-" : "guest-") + id.ToString("N") + ".json");
 
     internal static bool Hosting => _slot != 0;
     internal static bool Active => Hosting || _guest;
@@ -437,6 +453,8 @@ internal static class CampaignFiles {
         IsolateSlots();
         _slot = 0;
         _id = Guid.Empty;
+        CharacterBootstrap = null;
+        Family = Guid.Empty;
         _guest = false;
         _committed = null;
         _ownerMatch = null;
@@ -453,6 +471,9 @@ internal static class CampaignFiles {
         _ownerMatch = record?.PendingOwnerMatch;
         _savedCloaks = -1;
         _id = record?.CampaignId ?? Guid.NewGuid();
+        CharacterBootstrap = record != null && record.Members.PlayerSaveData.TryGetValue(record.CampaignOwner, out var member)
+            ? member.Character : null;
+        Family = record?.CopyFamily ?? Guid.Empty;
         gm.profileID = CoopSlot;
         if (record == null) {
             _committed = null;
@@ -511,6 +532,7 @@ internal static class CampaignFiles {
                 record.PendingOwnerMatch = _ownerMatch;
                 record.CampaignSlot = _slot;
                 record.CampaignId = _id;
+                record.CopyFamily = Family;
                 var text = JsonConvert.SerializeObject(record, Formatting.None, Settings);
                 var next = CampaignHistory.Commit.Prepare(text, _slot, _id, _committed);
                 if (next.LostProgressSince(_committed)) {
@@ -528,6 +550,7 @@ internal static class CampaignFiles {
                     Logger.Info(FormattableString.Invariant($"[CampaignCheck] {DateTime.UtcNow:HHmmssfff} savedCloaks={cloaks}"));
                 }
             }
+            Client.PlayableHero.Current?.SaveCharacter(_id, Hosting);
             success = true;
         } catch (Exception e) {
             TraceSave(e is InvalidDataException ? "rejected" : "failed");

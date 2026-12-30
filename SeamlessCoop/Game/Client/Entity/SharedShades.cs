@@ -39,6 +39,24 @@ internal sealed class SharedShades {
     }
     private uint _pendingGeneration;
     private int _wallet;
+    internal bool CharacterEnabled;
+    private byte[] _character;
+    private uint _characterSent;
+    private bool _characterPending;
+
+    internal void QueueCharacter(byte[] record) {
+        if (_character != null && _character.SequenceEqual(record)) return;
+        _character = record;
+        _characterSent = 0;
+        _characterPending = true;
+    }
+
+    internal void AcceptCharacter(byte[] receipt) {
+        // Stop piggybacking only after the same login accepted a command
+        // containing this exact checkpoint. This is not a durable-save notice.
+        if (receipt.Length == 12 && _characterSent != 0 && BitConverter.ToUInt64(receipt, 0) == Gifts.Login &&
+            BitConverter.ToUInt32(receipt, 8) >= _characterSent) _characterPending = false;
+    }
     private Coroutine _recovery;
     private GameObject _pendingActor;
     private PlayMakerFSM _summoner;
@@ -54,7 +72,9 @@ internal sealed class SharedShades {
 
     internal void Register() {
         if (!_net.ShadeRecovery) return;
-        _generation = _revision = _sequence = 0;
+        _generation = _revision = _sequence = _characterSent = 0;
+        _character = null;
+        _characterPending = false;
         CustomHooks.TransitionToAudioSnapshotFromFsmAction += ObserveMusic;
         Loot.Register();
         Purchase.Register();
@@ -285,6 +305,7 @@ internal sealed class SharedShades {
 
     private void Send(ShadeChangeKind kind, ShadeAppearance appearance = null) {
         var pd = PlayerData.instance;
+        if (PlayableHero.Current?.PrepareWallet(this) == false) return;
         var change = new ShadeChange { Kind = kind, Sequence = checked(++_sequence),
             Generation = _generation, Wallet = pd.geo, Pool = pd.geoPool, Limited = pd.soulLimited, Appearance = appearance,
             Loot = Loot.Enabled ? Loot.WalletReceipts() : null };
@@ -292,6 +313,12 @@ internal sealed class SharedShades {
         change.Wallet -= Gifts.Applied;
         Purchase.Snapshot(change);
         _wallet = change.Wallet + Gifts.Applied;
+        // A pending purchase can legitimately carry a historical pre-death
+        // balance. Never pair its older debit with the new cocoon.
+        if (_characterPending && _wallet == pd.geo) {
+            change.Character = _character;
+            if (_characterSent == 0) _characterSent = change.Sequence;
+        }
         _net.UpdateManager.AddRoomCommand(change);
     }
 
@@ -316,8 +343,10 @@ internal sealed class SharedShades {
         }
         _wallet += Gifts.Update(_ready && _pendingGeneration == 0);
         if (_ready) Loot.RestoreRoom();
-        if (_ready && _pendingGeneration == 0 && HeroController.instance && !HeroController.instance.cState.dead &&
-            (Purchase.ShouldSend(_wallet) || !Purchase.Charging && Loot.NeedsWalletRetry)) Send(ShadeChangeKind.Personal);
+        if (!_ready || _pendingGeneration != 0 || !HeroController.instance) return;
+        if (_characterPending && _characterSent == 0 && !Purchase.Charging ||
+            !HeroController.instance.cState.dead && (Purchase.ShouldSend(_wallet) || !Purchase.Charging && Loot.NeedsWalletRetry))
+            Send(ShadeChangeKind.Personal);
     }
 
     // Adapted from HKMultiplayerMOD ShadeSync.Spawn, KillOwnShade and Disarm (MIT).

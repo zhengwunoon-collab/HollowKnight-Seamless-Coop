@@ -9,6 +9,7 @@ using static SeamlessCoop.Setup.Transaction;
 namespace SeamlessCoop.Setup;
 
 internal sealed class Plan {
+    public Dictionary<string, string> hornet { get; set; }
     public Dictionary<string, string> files { get; set; }
     public Dictionary<string, string> vanilla { get; set; }
     public string[] hooks { get; set; }
@@ -47,6 +48,7 @@ internal sealed class Installer {
     private string Original(string name) => Path.Combine(_backup, name);
     private string Previous(string name) => Original("previous-" + name);
     internal Action PreparingViews { get; set; }
+    internal string SilksongPath { get; set; }
     internal Func<string, bool> ConfirmReplacement { get; set; }
     internal bool Installed => File.Exists(_receipt);
     internal bool PrepareOnly { get; private set; }
@@ -92,6 +94,8 @@ internal sealed class Installer {
             foreach (var path in Directory.GetFiles(folder, "*.dll")) {
                 CheckPath(path);
                 if (installed && path.Equals(Target(PlatformBuild.ModDir + "HKMP.dll"), StringComparison.OrdinalIgnoreCase)) continue;
+                if (installed && HornetInstall.OwnedModule(path, _managed, _backup, _plan)) continue;
+                if (HornetInstall.Standalone(path)) throw new Failure("hornetConflict");
                 if (PlatformBuild.Conflicts(path)) throw new Failure("conflict", Path.GetFileName(path));
             }
         }
@@ -141,7 +145,8 @@ internal sealed class Installer {
         const string updater = PlatformBuild.ModDir + "SeamlessUpdate.exe";
         var allowed = names.Concat(new[] { PlatformBuild.Views, updater }).Select(Target)
             .Concat(new[] { Original(Core), Original(Lang), _receipt, previousRecord }).Concat(shared.Select(Previous));
-        var transaction = new Transaction(_game, allowed);
+        var hornet = new HornetInstall(_managed, _backup, _package, _plan);
+        var transaction = new Transaction(_game, allowed.Concat(hornet.Paths));
         var wasRecovering = transaction.Pending;
         transaction.Recover();
         if (wasRecovering) RemoveEmpty();
@@ -242,6 +247,7 @@ internal sealed class Installer {
             if (!remove) PrepareProfile();
             var changes = new List<KeyValuePair<string, string>>();
             void Replace(string path, string source) => changes.Add(new KeyValuePair<string, string>(path, source));
+            hornet.Stage(remove ? null : SilksongPath, work, originals, Replace);
             if (!installed) {
                 foreach (var name in new[] { Core, Lang }) Replace(Original(name), Target(name));
                 if (previous.Count > 0) {
