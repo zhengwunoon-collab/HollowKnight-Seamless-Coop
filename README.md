@@ -33,7 +33,7 @@ Play the original **Hollow Knight** with up to six Knights. Split up to explore,
 
 Everyone needs their own copy of **Steam Hollow Knight 1.5.12620**, Windows x64, .NET Framework 4.7.2 or newer and the same mod version.
 
-**rc.36** fixes a map sync issue that could disconnect players in the Abyss, lets you match any teammate and improves personal reward recovery. [See what changed](CHANGELOG.md)
+**rc.37** introduces campaign copies and an optional playable Hornet component. [Read the changes](CHANGELOG.md)
 
 ## Install or update
 

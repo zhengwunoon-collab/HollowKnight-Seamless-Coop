@@ -58,15 +58,15 @@ def compile_setup(test, manual=False):
                           ['mscorlib', 'System', 'System.Core', 'System.Windows.Forms', 'System.Web.Extensions',
                            'System.Drawing', 'System.IO.Compression'])
         diagnostic.extend(['/out:' + str(FILES/'Diagnostics.exe'), '/resource:' + str(HERE/'setup.json') + ',labels',
-                           '/resource:' + str(ROOT/'HKMP/Resource/campaign-menu.json') + ',help',
+                           '/resource:' + str(ROOT/'SeamlessCoop/Resource/campaign-menu.json') + ',help',
                            ROOT/'tooling/steam_qualification/Collect.cs', HERE/'PlayerLanguage.cs', HERE/'GameFiles.cs',
-                           *sorted((ROOT/'HKMP/Support').glob('*.cs'))])
+                           *sorted((ROOT/'SeamlessCoop/Support').glob('*.cs'))])
         diagnostic.append(identity('Diagnostics'))
         subprocess.run(diagnostic, cwd=ROOT, check=True, env=dict(os.environ, DOTNET_ROOT=str(SDK)))
     for logo in ('douyin.png', 'xiaohongshu.png'):
-        command.append('/resource:' + str(ROOT/'HKMP/Ui/Resources/Images'/logo) + ',' + logo)
+        command.append('/resource:' + str(ROOT/'SeamlessCoop/Ui/Resources/Images'/logo) + ',' + logo)
     command.append(identity('Setup'))
-    command.extend(['/define:INSTALL_TOOL', ROOT/'HKMP/Support/LastOperation.cs', ROOT/'HKMP/Support/ViewIndex.cs',
+    command.extend(['/define:INSTALL_TOOL', ROOT/'SeamlessCoop/Support/LastOperation.cs', ROOT/'SeamlessCoop/Support/ViewIndex.cs',
                     *sorted(HERE.glob('*.cs'))])
     if test:
         command.extend(['/main:SeamlessCoop.Setup.Check', ROOT/'tests/phase5/Check.cs'])

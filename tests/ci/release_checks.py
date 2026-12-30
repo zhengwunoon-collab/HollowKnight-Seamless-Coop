@@ -17,9 +17,9 @@ from downloads import SITE, WEB
 
 REPO = 'https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop'
 DOWNLOAD = REPO + '/releases/download'
-# Public companion from the first online installer. Changes require full Setup review.
+# Component-aware companion from rc.37 Setup. Core upgrades retain the rc.36 companion.
 PUBLIC_KEY_SHA256 = 'd6fa75ca6c9d02ddf271241be02cdcd7a58b56661b223768e5b0591e0435be3c'
-HELPER_SHA256 = 'd1cd8b3070c1b703352332f574f6a109d696d3ed2e62b55cb52bc3769ae124e7'
+HELPER_SHA256 = '8ee8a699920911ec4136c0986ec231333688a22ffbb03b8903f1675fd28ad6e0'
 
 
 def require(ok, message):

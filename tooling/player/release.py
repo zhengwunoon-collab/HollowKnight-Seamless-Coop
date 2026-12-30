@@ -46,7 +46,7 @@ def policy(plan, public, endpoints, development):
                                      url.hostname.endswith(('.localhost', '.local')) or url.port not in [None, 443]) or
                 '..' in url.path or not re.fullmatch(r'[/A-Za-z0-9_.-]*', url.path)):
             raise ValueError('Use owner-controlled HTTPS roots or isolated development loopback only')
-    ui = json.loads((ROOT/'HKMP/Resource/campaign-menu.json').read_text(encoding='utf-8-sig'))
+    ui = json.loads((ROOT/'SeamlessCoop/Resource/campaign-menu.json').read_text(encoding='utf-8-sig'))
     original = {k: plan['vanilla'][k] for k in ['Assembly-CSharp.dll', 'TeamCherry.Localization.dll']}
     runtime = {Path(k).name: v for k, v in plan['files'].items() if k.startswith('Runtime/')}
     names = [*runtime, *original, 'SeamlessViews.bin', *('MMHOOK_' + k for k in plan['hooks']),
@@ -69,7 +69,7 @@ def companion(out, config, harness=None):
                '/resource:' + str(path) + ',policy', '/resource:' + str(BC) + ',bc', '/reference:' + str(BC)]
     for name in ['mscorlib', 'System', 'System.Core', 'System.Web.Extensions', 'System.Windows.Forms', 'System.Drawing']:
         command.append('/reference:' + str(REFS/(name + '.dll')))
-    command.extend(['/define:INSTALL_TOOL', ROOT/'HKMP/Support/LastOperation.cs', HERE/'GameFiles.cs', HERE/'Transaction.cs', HERE/'ReleaseVersion.cs',
+    command.extend(['/define:INSTALL_TOOL', ROOT/'SeamlessCoop/Support/LastOperation.cs', HERE/'GameFiles.cs', HERE/'Transaction.cs', HERE/'ReleaseVersion.cs',
                     *sorted((HERE/'update').glob('*.cs'))])
     if harness:
         command.extend([harness, '/main:SeamlessCoop.Setup.TestUpdate'])

@@ -3,7 +3,7 @@ Source build / 源码构建
 Use .NET SDK 8.0.428. Extract Source.zip separately and run the command below from its root. Replace MANAGED with the full path to your own prepared hollow_knight_Data\Managed directory. Use a separate local development copy for changes. Do not replace the reference build during qualification.
 请使用 .NET SDK 8.0.428。单独解压 Source.zip，在根目录运行下面的命令。把 MANAGED 换成已在本机生成的 hollow_knight_Data\Managed 目录完整路径。修改版请在独立开发副本测试，不要替换对照版本。
 
-dotnet build HKMP/HKMP.csproj -c Release -p:HollowKnightUnity6=true "-p:References=MANAGED" -p:RestoreLockedMode=true
+dotnet build SeamlessCoop/SeamlessCoop.csproj -c Release -p:HollowKnightUnity6=true "-p:References=MANAGED" -p:RestoreLockedMode=true
 
 The included tooling/player sources document Setup generation in the development workspace. The package builder needs the pinned API and scoped repacker builds, .NET Framework 4.7.2 reference assemblies and the verified local build report. It is not required to compile the mod. The isolated runtime uses hk-modding/api 468f579f25e63da2188f39fe5ece15c25d2854d7 and the game's own Steamworks.NET, Steam native library, Unity and Newtonsoft.Json.
 Use a clean Windows x64 python.org CPython 3.12.10 installation. Populate .local/asset-inspection with the pinned dependencies listed in reader.py (exact wheel versions). The isolated reader uses the TypeTreeGeneratorAPI library from UnitySceneRepacker 2.4.0. The package includes its readable script, minimal module tree and dependency notices. No generated index belongs in the distribution.

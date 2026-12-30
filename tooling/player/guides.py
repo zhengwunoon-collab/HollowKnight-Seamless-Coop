@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 HERE = Path(__file__).resolve().parent
-VERSION = re.search(r'<Version>([^<]+)</Version>', (HERE.parents[1]/'HKMP/HKMP.csproj').read_text())[1]
+VERSION = re.search(r'<Version>([^<]+)</Version>', (HERE.parents[1]/'SeamlessCoop/SeamlessCoop.csproj').read_text())[1]
 LANGUAGES = 'EN ZH ES DE FR IT JA KO PT RU ZH_TW'.split()
 STEPS = ('T30/T34 T30 T31 T30/T31 T31/T33 T30/T34 T32 T33 T30/T33 '
          'T33 T30/T33 T30/T33/T34 T32').split()
@@ -14,7 +14,7 @@ def render():
     def load(path):
         return json.loads(path.read_text(encoding='utf-8-sig'))
 
-    labels = load(HERE.parents[1]/'HKMP/Resource/campaign-menu.json')
+    labels = load(HERE.parents[1]/'SeamlessCoop/Resource/campaign-menu.json')
     labels.update(load(HERE/'setup.json'))
     guide = load(HERE/'guides.json')
     for index, code in enumerate(LANGUAGES):

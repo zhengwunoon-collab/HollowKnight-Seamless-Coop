@@ -1,6 +1,12 @@
-# Hollow Knight Seamless Co-op v0.5.0-rc.37
+# Release history
 
-## Keep playing when the host is away
+[简体中文](CHANGELOG.zh-CN.md) · [Downloads](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases)
+
+These are public Windows builds. Everyone in a session should use the same version. Dates use UTC.
+
+## [v0.5.0-rc.37](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.37) · Public beta
+
+### Keep playing when the host is away
 
 1. Save and allow progress to sync. The host pauses and opens **Teammates → Ready check → Copy campaign**, chooses an online teammate, checks the campaign and time, and confirms.
 2. The recipient opens the same page and confirms an empty slot. Wait for the save to finish before leaving the session. The recipient can then host the copy independently. Everyone rejoins with their usual identity.
@@ -8,7 +14,7 @@
 
 The copy includes shared progress and committed personal records, including those of offline members. Individual rewards, death penalties and challenge eligibility stay with their owners. Progress matching stops at Kingsoul. Each player must still earn Void Heart personally. Players with a local character from an earlier test version should join the original campaign and save it once before copying.
 
-## Optional playable Hornet
+### Optional playable Hornet
 
 The Knight remains the default. Windows builds include the optional [Hornet in Hallownest](https://github.com/jakobhellermann/hkmod-HornetInHallownest) 0.8.0 component by jakobhellermann and contributors.
 
@@ -17,7 +23,7 @@ The Knight remains the default. Windows builds include the optional [Hornet in H
 - Players without Silksong can join as the Knight. If local resources are unavailable, a teammate playing as Hornet appears as a Knight labeled “Hornet”. Game assets are never sent between players.
 - This version improves remote melee, projectiles, high-damage skills and damage over time. It also addresses missing enemies when retrying Gruz Mother after a wipe. Some weapons and effects may still look different across clients.
 
-## Updating
+### Updating
 
 GitHub users can update the core in game and continue receiving core updates. Use full Setup once to add Hornet. The new updater can also update an installed component. Knight-only players need no extra installation.
 
@@ -27,12 +33,6 @@ Update the whole party before using the new features. The experimental macOS pac
 
 The co-op menu and Setup include feedback details. If something goes wrong, have both players export diagnostics under Help and Feedback. Include the time, characters and host role. Keep room codes, credentials and personal save folders private.
 
-
-# Release history
-
-[简体中文](CHANGELOG.zh-CN.md) · [Downloads](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases)
-
-These are public Windows builds. Everyone in a session should use the same version. Dates use UTC.
 
 ## [v0.5.0-rc.36](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.36) · Public beta
 
