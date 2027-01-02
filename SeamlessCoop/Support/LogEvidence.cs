@@ -31,12 +31,13 @@ internal sealed class LogEvidence {
         @"send-full slot=(?:-1|[0-9]{1,5})|send-(?:resumed|failed|overflow|expired) slot=(?:-1|[0-9]{1,5}) peak=[0-9]{1,3} waitMs=[0-9]{1,10}|" +
         @"sendError=-?[0-9]{1,6}|health=-?[0-9]{1,5} ack=-?[0-9]{1,6} gap=-?[0-9]{1,8}|" +
         @"app n=# avg=# max=# jitter=# events=# eventAck=# dispatch=# native=# batch=# rx=# full=# frames=# frame=# slow=#".Replace("#", @"-?[0-9]{1,7}") +
-        @"(?: slot=(?:-[12]|[0-9]{1,5}) routed=# stale=# taken=# queued=# partial=# badFrame=# badPacket=# ok=# older=#)?|".Replace("#", @"[0-9]{1,7}") +
+        (@"(?: slot=(?:-[12]|[0-9]{1,5}) routed=# stale=# taken=# queued=# partial=# badFrame=# badPacket=# ok=# older=#(?: motion=# merged=# motionGap=#" +
+        @"(?: nativeGap=# pump=# limits=# poses=# draws=# offset=#)?)?)?|").Replace("#", @"[0-9]{1,7}") +
         @"link sdr=# local=(?:-1|[0-9]{1,4}|10000) remote=(?:-1|[0-9]{1,4}|10000) txP=# rxP=# txB=# rxB=# pending=# unacked=# queueUs=#|".Replace("#", @"-?[0-9]{1,8}") +
         @"loopback|admitted|disconnect|kicked|route-unavailable|route=(?<route>direct|local|relay|unknown) state=-?[0-9]{1,2} ping=(?<ping>-?[0-9]{1,6}) rx=[0-9]{1,9})\z");
 
     private static readonly Regex SceneCode = new(
-        @"\A(?:Town|Menu_Title|Tutorial_01|Room_Final_Boss_Core|Room_temple|GG_(?:Atrium|Workshop|Boss_Door_Entrance)|" +
+        @"\A(?:Town|Menu_Title|Tutorial_01|Deepnest_East_Hornet|Room_Final_Boss_Core|Room_temple|GG_(?:Atrium|Workshop|Boss_Door_Entrance)|" +
         @"(?:Crossroads|Greenpath|Fungus[123]|Ruins[12]|Waterways|Mines|Deepnest(?:_East)?|Abyss|RestingGrounds|Cliffs|White_Palace|Hive|Dream|Outskirts)_[0-9]{1,2}[a-z]?(?:_boss)?|" +
         @"GG_(?:Hornet_[12]|False_Knight|Mantis_Lords|Radiance|Hollow_Knight|Watcher_Knights|Uumuu|Soul_Master))\z");
     internal static string Scene(string name) => name != null && name.Length <= 48 && SceneCode.IsMatch(name) ? name : "other";

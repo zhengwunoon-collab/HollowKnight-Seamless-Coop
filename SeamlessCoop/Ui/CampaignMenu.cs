@@ -151,7 +151,7 @@ internal partial class UiManager {
                 ShowCampaignChoices(title, new() {
                     (Label("useRecent"), () => {
                         _connectInterface.SelectRecent(entry);
-                        ReturnFromSteam();
+                        SwitchConnection(ConnectPage.Manual);
                     }),
                     (Label(visible ? "hideEndpoint" : "showEndpoint"), () => Review(!visible)),
                     (Label("copyEndpoint"), () => {
@@ -345,9 +345,10 @@ internal partial class UiManager {
             CampaignFiles.Enter(slot, record);
             RequestServerStartHostEvent?.Invoke(port);
             RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
-        } catch (System.Net.Sockets.SocketException) {
+        } catch (System.Net.Sockets.SocketException error) {
             // A failed bind can leave both the selected profile and a partial server.
             OnFailedConnect(new Networking.Client.ConnectionFailedResult {
+                PortInUse = error.SocketErrorCode == System.Net.Sockets.SocketError.AddressAlreadyInUse,
                 Reason = Networking.Client.ConnectionFailedReason.SocketException
             });
         } catch {

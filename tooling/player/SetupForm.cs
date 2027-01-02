@@ -61,7 +61,7 @@ internal sealed class SetupForm : Form {
         Add(_selectSilk, 490, 244, 152, 32);
         Add(_silkFolder, 28, 280, 614, 26);
         _silkFolder.ForeColor = Color.LightSteelBlue;
-        Add(_status, 28, 375, 614, 63);
+        Add(_status, 28, 311, 614, 63);
         var small = new Font(Font.FontFamily, 9);
         void Contact(Label label, string resource, int y) {
             using var stream = typeof(SetupForm).Assembly.GetManifestResourceStream(resource);

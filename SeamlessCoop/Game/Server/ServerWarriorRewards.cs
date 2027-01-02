@@ -16,6 +16,7 @@ internal abstract partial class ServerManager {
         if (world.TryGetValue(index, out var data) && BitConverter.ToInt32(data, 0) != 0) return;
         var defeated = BitConverter.GetBytes(1);
         world[index] = defeated;
+        CommitSharedStatue(ServerSaveData.StatueFor(index, defeated));
         OnWorldChanged();
         foreach (var peer in _playerData.Values) _netServer.GetUpdateManagerForClient(peer.Id)?.SetSaveUpdate(index, defeated);
     }
@@ -68,6 +69,8 @@ internal abstract partial class ServerManager {
     private void CommitEssenceSource(SaveUpdate update, int bit, DreamWake wake = null) {
         var index = update.SaveDataIndex;
         ServerSaveData.GlobalSaveData[index] = update.Value;
+        if (wake == null) CommitSharedStatue(ServerSaveData.StatueFor(index, update.Value));
+        if (OwnsLocalSaveCampaign) MemberSaveDue = true;
         var members = CampaignMemberKeys();
         foreach (var member in members) {
             var record = CampaignMember(member);

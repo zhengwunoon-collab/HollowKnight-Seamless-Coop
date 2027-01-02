@@ -36,6 +36,32 @@ internal abstract class BaseEntityUpdate : IRoomData {
 /// Packet data for the non-reliable part of an entity update.
 /// </summary>
 internal class EntityUpdate : BaseEntityUpdate {
+    internal bool OnlyPosition => UpdateTypes.Count == 1 && UpdateTypes.Contains(EntityUpdateType.Position);
+
+    // Local sequence extended around ReceivedThrough. Never written to the wire.
+    internal long? SourceFrame;
+    internal static void Stamp(IPacketData packet, long frame) {
+        foreach (EntityUpdate motion in ((RawPacketDataCollection)packet).DataInstances)
+            motion.SourceFrame = frame;
+    }
+
+    // Owned by each live replica and its server history. Scene admission and life
+    // validation precede this check. Older packets may still carry independent actions.
+    internal struct PositionOrder {
+        private RoomStamp _room;
+        private uint _epoch;
+        private long? _frame;
+        internal bool Accept(EntityUpdate motion) {
+            if (!motion.UpdateTypes.Contains(EntityUpdateType.Position)) return false;
+            if (motion.SourceFrame is not long frame) return true;
+            if (_room == motion.Room && _epoch == motion.Epoch && frame <= _frame) return false;
+            _room = motion.Room;
+            _epoch = motion.Epoch;
+            _frame = frame;
+            return true;
+        }
+    }
+
     /// <inheritdoc />
     public override bool IsReliable => false;
 
@@ -602,6 +628,15 @@ internal class EntityNetworkData {
         if (Packet.Length == 2) return latest == 0 || (latest >> 32) < lease;
         if (Packet.Length != 2 + sizeof(ulong)) return false;
         return AcceptStamp(2, lease, bootstrap, ref latest);
+    }
+
+    internal bool ValidPooledTrail(uint lease) {
+        if (lease == 0 || Packet.Length != 2 * sizeof(uint) + 6 * sizeof(float)) return false;
+        var bytes = Packet.ToArray();
+        if (BitConverter.ToUInt32(bytes, 0) != lease || BitConverter.ToUInt32(bytes, 4) == 0) return false;
+        for (var offset = 8; offset < bytes.Length; offset += sizeof(float))
+            if (!float.IsFinite(BitConverter.ToSingle(bytes, offset))) return false;
+        return true;
     }
 
     internal bool AcceptDetachedFlight(uint lease, bool bootstrap, ref ulong latest) {

@@ -82,6 +82,7 @@ internal sealed class ObservationClient : ClientAddon {
     private void ClearSources() {
         _actors = Array.Empty<tk2dBaseSprite>();
         _movingRoots = Array.Empty<Rigidbody2D>();
+        _shots.Clear();
         _sent = null;
         _slashes = null;
         _halo = null;
@@ -432,15 +433,40 @@ internal sealed class ObservationClient : ClientAddon {
         _owned.Clear();
     }
 
-    private static void Write(BinaryWriter writer, tk2dBaseSprite sprite) {
+    private static bool ValidPose(int frame, float x, float y, float sx, float sy, float angle) =>
+        frame is >= 0 and <= ushort.MaxValue && InRange(x) && InRange(y) && InRange(sx) && InRange(sy) && InRange(angle);
+
+    private static bool Write(BinaryWriter writer, tk2dBaseSprite sprite, bool actor = false) {
         var t = sprite.transform;
+        var position = t.position;
+        // tk2dBaseSprite.SetPositions applies its own signed scale (including
+        // FlipX/Y) to the vertices. The local index only stores the raw mesh.
+        var scale = Vector3.Scale(t.lossyScale, sprite.scale);
+        var angle = t.eulerAngles.z;
+        if (!ValidPose(sprite.spriteId, position.x, position.y, scale.x, scale.y, angle)) return false;
+        if (actor) {
+            var collection = sprite.Collection.spriteCollectionName;
+            if (string.IsNullOrEmpty(collection)) return false;
+            writer.Write(Key(collection));
+        }
         writer.Write((ushort)sprite.spriteId);
-        writer.Write(t.position.x);
-        writer.Write(t.position.y);
-        writer.Write(t.lossyScale.x);
-        writer.Write(t.lossyScale.y);
-        writer.Write(t.eulerAngles.z);
+        writer.Write(position.x);
+        writer.Write(position.y);
+        writer.Write(scale.x);
+        writer.Write(scale.y);
+        writer.Write(angle);
+        return true;
     }
+
+    // A pooled projectile can begin and end between two actor scans. Reuse
+    // the existing spawn hook only while another room watches this one.
+    private readonly HashSet<tk2dBaseSprite> _shots = new();
+    internal void TrackShot(GameObject shot) {
+        if (_sent != null && shot && shot.TryGetComponent<DamageHero>(out _) &&
+            !shot.GetComponent<HealthManager>() && shot.TryGetComponent<tk2dBaseSprite>(out var sprite))
+            _shots.Add(sprite);
+    }
+
     private Rigidbody2D[] _movingRoots = Array.Empty<Rigidbody2D>();
     private tk2dBaseSprite[] _actors = Array.Empty<tk2dBaseSprite>();
     private float _scanAt;
@@ -473,7 +499,12 @@ internal sealed class ObservationClient : ClientAddon {
                 .Select(h => h.GetComponent<tk2dBaseSprite>()).Where(s => s && s.Collection)
                 .OrderByDescending(s => s.GetComponent<HealthManager>().hp)
                 .ThenBy(s => (s.transform.position-hero.transform.position).sqrMagnitude)).ToArray();
-            _movingRoots = Find<Rigidbody2D>()
+            // Reuse the platform scan for in-flight shots at subscription and
+            // retire stale pooled references on the same bounded scan interval.
+            var bodies = Find<Rigidbody2D>();
+            _shots.Clear();
+            foreach (var body in bodies) TrackShot(body.gameObject);
+            _movingRoots = bodies
                 .Where(b => b.gameObject.scene.name == Local && !b.transform.parent && !b.GetComponent<HealthManager>() &&
                     b.GetComponentInChildren<SpriteRenderer>() && b.GetComponent<PlayMakerFSM>())
                 .OrderBy(b => (b.transform.position-hero.transform.position).sqrMagnitude).Take(3).ToArray();
@@ -481,7 +512,7 @@ internal sealed class ObservationClient : ClientAddon {
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
         writer.Write(checked((ushort)room));
-        Write(writer, sprite);
+        if (!Write(writer, sprite)) return;
         var camera = GameCameras.instance.mainCamera;
         var position = camera.transform.position;
         writer.Write(position.x); writer.Write(position.y); writer.Write(position.z);
@@ -492,13 +523,17 @@ internal sealed class ObservationClient : ClientAddon {
         writer.Write(lit ? vignette.color.a : 0f);
         writer.Write(lit ? vignette.transform.lossyScale.x : 0f);
         writer.Write(lit ? vignette.transform.lossyScale.y : 0f);
-        var actors = _actors.Where(s => s && s.gameObject.activeInHierarchy && s.TryGetComponent<Renderer>(out var renderer) && renderer.enabled &&
-            s.transform.position.x > -1).Take(5).ToArray();
-        writer.Write((byte)actors.Length);
-        foreach (var s in actors) {
-            writer.Write(Key(s.Collection.spriteCollectionName));
-            Write(writer, s);
+        // Never displace a visible encounter actor with a shot. Use the same
+        // five v9 pose slots and omit invalid or recycled objects altogether.
+        var countAt = (int)ms.Position;
+        writer.Write((byte)0);
+        byte count = 0;
+        foreach (var s in _actors.Concat(_shots)) {
+            if (!s || !s.gameObject.activeInHierarchy || !s.Collection || !s.TryGetComponent<Renderer>(out var renderer) ||
+                !renderer.enabled || !renderer.isVisible || s.transform.position.x <= -1) continue;
+            if (Write(writer, s, true) && ++count == 5) break;
         }
+        ms.GetBuffer()[countAt] = count;
         var moving = _movingRoots.Where(b => b).ToArray();
         writer.Write((byte)moving.Length);
         foreach (var b in moving) {
@@ -509,7 +544,7 @@ internal sealed class ObservationClient : ClientAddon {
         int slot = Array.FindIndex(blades, blade => blade && blade.gameObject.activeInHierarchy &&
             blade.GetComponent<Renderer>() && blade.GetComponent<Renderer>().enabled);
         writer.Write((byte)(slot + 1));
-        if (slot >= 0) Write(writer, blades[slot]);
+        if (slot >= 0 && !Write(writer, blades[slot])) return;
         Send(ObservationId.Frame, new Observation { Data = ms.ToArray(), Sequence = ++_sequence });
     }
     private tk2dBaseSprite[] Blades(HeroController hero) {
@@ -550,9 +585,11 @@ internal sealed class ObservationClient : ClientAddon {
         return true;
     }
 
+    private static bool InRange(float value) => value is >= -2048 and <= 2048;
+
     private static float Scalar(BinaryReader reader) {
         var value = reader.ReadSingle();
-        if (!(value >= -2048 && value <= 2048)) throw new InvalidDataException();
+        if (!InRange(value)) throw new InvalidDataException();
         return value;
     }
 

@@ -84,10 +84,7 @@ internal sealed class SteamEncryptedTransport : IReliableTransport {
             Timing?.StaleStream();
             return;
         }
-        if (Timing is { } timing) {
-            timing.Routed();
-            timing.Delivery.Delivered();
-        }
+        Timing?.Routed();
         var packet = data.AsSpan(SteamFrame.Header, length - SteamFrame.Header).ToArray();
         DataReceivedEvent?.Invoke(packet, packet.Length);
     }

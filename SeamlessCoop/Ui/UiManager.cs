@@ -127,19 +127,21 @@ internal partial class UiManager : IUiManager {
     /// The menu screen for the connection UI.
     /// </summary>
     private MenuScreen _connectMenu;
-    private MenuScreen _steamMenu, _ipMenu;
+    private readonly Dictionary<ConnectPage, MenuScreen> _connectionScreens = new();
+    private ConnectPage _page;
     private MenuButton _joinInvite;
 
     private void ShowInvitation(bool waiting) {
         if (_joinInvite) _joinInvite.GetComponentInChildren<Text>(true).text = Label(waiting ? "steamReview" : "joinSteam");
     }
 
-    private void SwitchConnection(bool direct) {
+    private void SwitchConnection(ConnectPage page) {
         if (_netClient.ConnectionStatus != ClientConnectionStatus.NotConnected) return;
-        _connectInterface.ShowDirect(direct);
-        _connectMenu = direct ? _ipMenu : _steamMenu;
+        _connectInterface.ShowDirect(_page = page);
+        _connectMenu = _connectionScreens[page];
         UM.UIGoToDynamicMenu(_connectMenu);
-        if (!direct) ShowInvitation(Steam?.Invited == true);
+        _connectGroup.SetActive(true);
+        if (page == ConnectPage.Steam) ShowInvitation(Steam?.Invited == true);
     }
 
     
@@ -523,8 +525,9 @@ internal partial class UiManager : IUiManager {
             FixMultiplayerButtonNavigation(startMultiBtn);   
         }
         
-        _ipMenu = ConnectionScreen(true);
-        _connectMenu = _steamMenu = ConnectionScreen(false);
+        foreach (ConnectPage page in Enum.GetValues(typeof(ConnectPage)))
+            _connectionScreens[page] = ConnectionScreen(page);
+        _connectMenu = _connectionScreens[ConnectPage.Steam];
     }
 
     // GoToMainMenu does not hide the Modding API's dynamic menu.
@@ -533,14 +536,19 @@ internal partial class UiManager : IUiManager {
         UM.UIGoToMainMenu();
     }
 
-    private MenuScreen ConnectionScreen(bool direct) {
+    private MenuScreen ConnectionScreen(ConnectPage page) {
+        var direct = page != ConnectPage.Steam;
         var form = _connectInterface;
-        var controls = form.Controls(direct);
+        var controls = form.Controls(page);
         void Back(MenuSelectable _) {
             if (_netClient.ConnectionStatus == ClientConnectionStatus.Connecting)
                 RequestClientDisconnectEvent?.Invoke();
-            if (_connectMenu == _ipMenu) {
-                SwitchConnection(false);
+            if (_page != ConnectPage.Steam) {
+                SwitchConnection(_page switch {
+                    ConnectPage.Manual => ConnectPage.Join,
+                    ConnectPage.Direct => ConnectPage.Steam,
+                    _ => ConnectPage.Direct
+                });
                 return;
             }
             ReturnToTitle();
@@ -548,7 +556,20 @@ internal partial class UiManager : IUiManager {
         }
 
         form.Back = () => Back(null);
-        var screen = MenuUtils.CreateMenuBuilder(Label(direct ? "ipAdvanced" : "productTitle"))
+        var title = page switch {
+            ConnectPage.Direct => "ipAdvanced",
+            ConnectPage.Host => "startHost",
+            ConnectPage.Join or ConnectPage.Manual => "ipJoin",
+            ConnectPage.Help => "ipHelp",
+            _ => "productTitle"
+        };
+        var space = page switch {
+            ConnectPage.Host => 6,
+            ConnectPage.Manual => 7,
+            ConnectPage.Join => 5,
+            _ => 2
+        };
+        var screen = MenuUtils.CreateMenuBuilder(Label(title))
             .AddContent(RegularGridLayout.CreateVerticalLayout(direct ? 78f : UpdateClient.Enabled ? 88f : 101f), area => {
                 MenuButton ActionButton(string key, Action submit) {
                     area.AddMenuButton(key, new MenuButtonConfig {
@@ -563,19 +584,28 @@ internal partial class UiManager : IUiManager {
                 }
 
                 // The HKMP canvas keeps the editable fields, including the masked address.
-                for (var i = 0; i < (direct ? 6 : 2); i++)
+                for (var i = 0; i < space; i++)
                     area.AddTextPanel("FieldSpace" + i, new RelVector2(Vector2.zero), new TextPanelConfig {
                         Text = string.Empty, Size = 1, Font = TextPanelConfig.TextFont.NotoSerifCJKSCRegular
                     });
-                if (direct) {
-                    ActionButton("connect", form.OnConnectButtonPressed);
+                if (page == ConnectPage.Direct) {
+                    ActionButton("startHost", () => SwitchConnection(ConnectPage.Host));
+                    ActionButton("ipJoin", () => SwitchConnection(ConnectPage.Join));
                     ActionButton("recentGames", form.Recent);
+                    ActionButton("ipHelp", () => SwitchConnection(ConnectPage.Help));
+                } else if (page == ConnectPage.Host) {
                     ActionButton("startHost", form.OnStartButtonPressed);
                     ActionButton("mixedSteam", form.MixedHost);
-                } else {
+                } else if (page == ConnectPage.Join) {
+                    ActionButton("ipPaste", form.PasteInvitation);
+                    ActionButton("connect", form.OnConnectButtonPressed);
+                    ActionButton("ipManual", () => SwitchConnection(ConnectPage.Manual));
+                } else if (page == ConnectPage.Manual) {
+                    ActionButton("connect", form.OnConnectButtonPressed);
+                } else if (!direct) {
                     ActionButton("hostSteam", () => form.SteamAction(false, false));
                     _joinInvite = ActionButton("joinSteam", () => form.SteamAction(true, Steam?.Invited == true));
-                    ActionButton("ipAdvanced", () => SwitchConnection(true));
+                    ActionButton("ipAdvanced", () => SwitchConnection(ConnectPage.Direct));
                     if (UpdateClient.Enabled) _updates = ActionButton("updates", () => OpenUpdates());
                     ActionButton("helpFeedback", OpenHelp);
                 }
@@ -632,8 +662,8 @@ internal partial class UiManager : IUiManager {
         yield return LeaveTitle();
         CheckSteam();
         _connectInterface.SuggestName(Steam?.Nickname);
-        _connectMenu = _steamMenu;
-        _connectInterface.ShowDirect(false);
+        _connectMenu = _connectionScreens[ConnectPage.Steam];
+        _connectInterface.ShowDirect(_page = ConnectPage.Steam);
         yield return UM.StartCoroutine(UM.ShowMenu(_connectMenu));
 
         UM.currentDynamicMenu = _connectMenu;

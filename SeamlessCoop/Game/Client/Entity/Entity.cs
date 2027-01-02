@@ -23,6 +23,7 @@ namespace Hkmp.Game.Client.Entity;
 /// updates from the server.
 /// </summary>
 internal class Entity {
+    internal EntityUpdate.PositionOrder Positions;
     internal static bool HasSharedHealth(EntityType type) => type is EntityType.Crawlid or EntityType.Tiktik or EntityType.Vengefly
                 or EntityType.WanderingHusk or EntityType.HuskBully or EntityType.Gruzzer
                 or EntityType.AspidHunter or EntityType.AspidMother or EntityType.AspidHatchling or EntityType.Baldur
@@ -58,6 +59,9 @@ internal class Entity {
         _components.TryGetValue(EntityComponentType.NativeStrike, out var part) ? part as LiftControlComponent : null;
     private readonly GameObject[] _replicaFollowers;
     private readonly DetachedFlight _flight;
+    private readonly TrialWave _trialClient;
+    private TrialWave _trialHost;
+    private readonly PooledTrail _trail;
     internal string[] BossDecisions { get; }
     private bool NegotiatedBossPart => _netClient.UpdateManager.BossParticipants &&
         Type is EntityType.FalseKnight or EntityType.FalseKnightHead;
@@ -209,10 +213,10 @@ internal class Entity {
                EntityRegistry.TryGetEntry(source, out var parent) && parent == child ? corpse : null;
     }
 
-    private static GameObject CloneReplica(GameObject source) {
+    private GameObject CloneReplica(GameObject source) {
         var pose = source.transform;
         var pickup = PickupCorpse(source);
-        if (!pickup && !source.TryGetComponent<iTween>(out _))
+        if (!pickup && Type != EntityType.ColosseumManager && !source.TryGetComponent<iTween>(out _))
             return UnityEngine.Object.Instantiate(source, pose.position, pose.rotation);
 
         var holder = new GameObject("HKMP replica staging");
@@ -222,6 +226,7 @@ internal class Entity {
         // Assign before Awake. Native EmitCorpse detaches the original and
         // runs its local pickup FSM on the one live death, on either lease.
         if (pickup) ReflectionHelper.SetField(copy.GetComponent<EnemyDeathEffects>(), "corpse", pickup);
+        if (Type == EntityType.ColosseumManager) ArenaRetry.RestoreWakeTargets(pose, copy);
         copy.transform.SetParent(null, true);
         UnityEngine.Object.Destroy(holder);
         return copy;
@@ -403,10 +408,14 @@ internal class Entity {
         }
 
         _components = new Dictionary<EntityComponentType, EntityComponent>();
+        if (Type == EntityType.ColosseumManager && netClient.UpdateManager.BossRetry)
+            _trialClient = new TrialWave(Object.Client);
         if (Type == EntityType.Hornet && _detachedParts != null && netClient.UpdateManager.DetachedFlight)
             _flight = new DetachedFlight(_fsms.Host.First(f => f.FsmName == TargetFsm),
                 _fsms.Client.First(f => f.FsmName == TargetFsm),
                 () => _netClient.UpdateManager.Room.Lease, data => _netClient.UpdateManager.AddEntityData(Id, data));
+        if (Type == EntityType.NightmareKingGrimm)
+            _trail = PooledTrail.Bind(_fsms.Client.First(f => f.FsmName == TargetFsm));
         HandleComponents(types, encounterMember, bossPool);
         
         HandleEnemyDeathEffects();
@@ -574,6 +583,20 @@ internal class Entity {
         return null;
     }
 
+    // Native projectile controllers can own a separate contact body. Only bind
+    // their authored child, never an unrelated attack nested under an actor.
+    private DamageHero ContactBody(GameObject root, List<PlayMakerFSM> controllers) {
+        var direct = root.GetComponent<DamageHero>();
+        if (direct || TargetFsm == null) return direct;
+        foreach (var fsm in controllers) {
+            if (fsm.FsmName != TargetFsm) continue;
+            var child = fsm.FsmVariables.FindFsmGameObject("Hero Hurter")?.Value;
+            if (child && child.transform.IsChildOf(root.transform))
+                return child.GetComponent<DamageHero>();
+        }
+        return null;
+    }
+
     /// <summary>
     /// Check the host and client objects for components that are supported for networking.
     /// </summary>
@@ -668,8 +691,8 @@ internal class Entity {
             addedComponentsString += " Collider";
         }
 
-        var hostDamageHero = Object.Host.GetComponent<DamageHero>();
-        var clientDamageHero = Object.Client.GetComponent<DamageHero>();
+        var hostDamageHero = ContactBody(Object.Host, _fsms.Host);
+        var clientDamageHero = ContactBody(Object.Client, _fsms.Client);
         if (hostDamageHero != null && clientDamageHero != null) {
             Logger.Info($"Adding DamageHero component to entity: {Object.Host.name}");
 
@@ -685,7 +708,8 @@ internal class Entity {
                 damageHero,
                 CharmFriendship.KindOf(_fsms.Host),
                 _health,
-                OrdinaryTarget && BossDecisions == null && hostDamageHero.damageDealt == 0 ? WakeLayer() : null
+                OrdinaryTarget && BossDecisions == null && hostDamageHero.gameObject == Object.Host &&
+                hostDamageHero.damageDealt == 0 ? WakeLayer() : null
             );
             
             addedComponentsString += " DamageHero";
@@ -876,6 +900,15 @@ internal class Entity {
                 _netClient.UpdateManager.AddEntityData(Id, networkData);
             }
         }
+    }
+
+    internal void EmitTrail(GameObject prefab, GameObject instance) {
+        if (_isControlled || _trail == null || _trail.Prefab != prefab) return;
+        PooledEffect?.Invoke(Id, instance);
+        var manager = _netClient.UpdateManager;
+        var pose = instance.transform;
+        var cue = _trail.Emission(manager.Room.Lease, pose.position, pose.eulerAngles);
+        if (cue != null) manager.AddEntityData(Id, cue);
     }
 
     private static readonly bool TraceShots = Environment.GetEnvironmentVariable("HKMP_PHASE1_TRACE") == "1";
@@ -1088,6 +1121,14 @@ internal class Entity {
 
             if (Launch != null && fsm.FsmName == TargetFsm) {
                 Launch.CaptureLaunch(fsm, data);
+            } else if (_trialClient != null && fsm.FsmName == "Battle Control") {
+                if (TrialWave.IsWave(snapshot.CurrentState)) {
+                    snapshot.Waits.Capture(fsm, data);
+                    if (data.Types.Contains(EntityHostFsmData.Type.Waits))
+                        _trialHost?.Resume(snapshot.CurrentState, snapshot.Waits);
+                } else if (TrialWave.IsWave(lastStateName) || snapshot.Resample) {
+                    snapshot.Waits.End(fsm, data);
+                }
             } else if (RestoreNativeActions || snapshot.Stagger) {
                 var counters = NegotiatedBossPart || snapshot.HasExtraInts;
                 var assigned = snapshot.TracksChildren && snapshot.CaptureChildren(fsm);
@@ -1536,8 +1577,12 @@ internal class Entity {
             // A late replica never ran Battle Control.Init. Its wave containers must be
             // enabled before resuming the recorded wave, without resending WAKE.
             if (Type == EntityType.ColosseumManager && _netClient.UpdateManager.BossRetry && fsm.FsmName == "Battle Control") {
+                if (TrialWave.IsWave(_fsmSnapshots[fsmIndex].CurrentState))
+                    _trialHost ??= new TrialWave(Object.Host);
                 var waves = fsm.GetFirstAction<global::HutongGames.PlayMaker.Actions.ActivateAllChildren>("Init");
                 EntityFsmActions.ApplyNetworkDataFromAction(null, waves);
+                // Do not wait a network tick to start the promoted bodies.
+                _trialHost?.Resume(_fsmSnapshots[fsmIndex].CurrentState, _fsmSnapshots[fsmIndex].Waits);
             }
             if (TrialCage(fsm)) {
                 // The pre-created captive needs its real controller and native drop
@@ -1770,8 +1815,10 @@ internal class Entity {
             return;
         }
 
+        var timing = _netClient.UpdateManager.Timing;
         positionInterpolation.SetNewPosition(unityPos, !_hasParent && _health != null &&
-            _netClient.UpdateManager.Timing?.Delivery.Uneven == true, true);
+            timing?.Delivery.Uneven == true, true, timing);
+        timing?.Applied();
     }
 
     /// <summary>
@@ -1930,6 +1977,12 @@ internal class Entity {
     /// <param name="alreadyInSceneUpdate">Whether this data is from an already in scene update.</param>
     public void UpdateData(List<EntityNetworkData> entityNetworkData, bool alreadyInSceneUpdate, bool loadingHistory) {
         foreach (var data in entityNetworkData) {
+            if (data.Type == EntityComponentType.PooledTrail) {
+                if (_isControlled && _trail != null && !alreadyInSceneUpdate && !loadingHistory &&
+                    _trail.Receive(data, _netClient.UpdateManager.Room.Lease) is { } shot)
+                    PooledEffect?.Invoke(Id, shot);
+                continue;
+            }
             if (data.Type == EntityComponentType.DetachedFlight) {
                 if (_isControlled) _flight?.Apply(data, alreadyInSceneUpdate);
                 continue;
@@ -2044,6 +2097,9 @@ internal class Entity {
                     var changed = stateName != snapshot.CurrentState;
                     snapshot.CurrentState = stateName;
                     if (_isControlled && changed) RestorePoolSlot(_fsms.Client[fsmIndex], stateName);
+                    if (_isControlled && _trialClient != null && hostFsm.FsmName == "Battle Control" &&
+                        data.Types.Contains(EntityHostFsmData.Type.Waits))
+                        _trialClient.Resume(stateName, snapshot.Waits);
                     if (_isControlled && hostFsm.FsmName == TargetFsm) Lift?.Follow(stateName);
                     
                     // Also propagate this state change to the EntityFsmActions class with the client FSM for the

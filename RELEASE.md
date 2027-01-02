@@ -1,62 +1,91 @@
-# [下载完整安装包 · Download Setup for Windows x64](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.37/SeamlessCoop-Setup-0.5.0-rc.37.zip)
+# [下载 Windows 安装包 · Download Setup for Windows x64](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.38/SeamlessCoop-Setup-0.5.0-rc.38.zip)
 
-[中文指南](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/blob/main/README.zh-CN.md) · [English guide](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop#readme) · [SHA-256](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.37/SHA256SUMS-0.5.0-rc.37.txt)
+[手动安装 · Manual](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.38/SeamlessCoop-Manual-0.5.0-rc.38.zip) · [安装包校验 · SHA-256](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.38/SHA256SUMS-0.5.0-rc.38.txt) · [全部附件 · All checksums](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.38/SHA256SUMS-All-0.5.0-rc.38.txt)
 
-# v0.5.0-rc.37 · Steam 1.5.12620
+**v0.5.0-rc.38 · Windows x64 · Steam 1.5.12620 · 公开测试版 / Public beta**
 
+## 简体中文
 
-## 房主不在时，队友也能接着玩
+本次更新简化了 IP 直连，修复了神居部分门槛、个人碎片漏领和多人战斗不同步的问题。建议全队一起更新，尤其是准备挑战愚人试炼或梦魇之王格林的队伍。
 
-1. 先让队友在原战役里保存，等进度同步完成。房主暂停游戏，打开「队友」→「准备情况」→「复制战役」，选择在线队友，核对战役和时间后确认。
-2. 接收方从同一入口确认存入空位。等到保存成功，再退出当前房间。接收方可以用新副本独立开房，原房主可以离线。其他人用原身份加入。
-3. 两份进度各自保存。要换回原房主，用最新副本再复制一次，仍需空位。不会自动合并，也不会覆盖旧档。只把战役交给信任的人。
+### 用邀请加入房间
 
-已同步的共享世界和各成员的个人进度随副本保留，包括离线成员。个人奖励、死亡代价和挑战资格仍归本人。追平最多获得国王之魂，虚空之心仍须本人取得。旧测试版中没有上传过黄蜂记录的玩家，请先用原角色加入并保存一次。
+- **房主**打开「IP 直连 → 创建房间」，填写昵称，通常保留默认端口 26950。选好战役进入游戏，在暂停菜单打开「队友 → 房间邀请」，核对地址，复制邀请并私发给队友。仍可同时开放 Steam 和 IP 连接。
+- **队友**打开「IP 直连 → 加入房间」，填写昵称，粘贴完整邀请，核对目标后点「连接」。粘贴本身不会发起连接。「最近加入」不保存房间码。
+- **无法粘贴或有旧版队友时**，请房主私发可用地址、连接端口和房间码，队友在加入页展开手动输入，填完三项后点「连接」。请勿公开房间码或整条邀请。
+- 如有多张网卡，请选队友能访问的网络。使用虚拟局域网时，双方必须加入同一个网络。公网映射或 SakuraFrp 请使用 UDP，把对外地址和端口一起粘贴到邀请页，例如 `play.example.org:31000`。对外端口可以与本地监听端口不同。邀请不会自动打通网络。
 
-## 可选角色黄蜂
+### 队友传送与角色切换
 
-默认仍是小骑士。Windows 版集成了 [Hornet in Hallownest](https://github.com/jakobhellermann/hkmod-HornetInHallownest) 0.8.0，感谢 jakobhellermann 和项目贡献者。
+- 房主开启队友传送后，队友跑动或起跳时也可以尝试传送。游戏会在队友附近找安全地面。已通关、允许传送的首领房间可以重新集合。
+- 探索中挥空、靠近普通敌人不会触发战斗限制。实际受到伤害后请等 3 秒。可以坐在长椅上发起传送或切换，角色会先起身。首领战、封闭挑战、对决、死亡观战等限制仍然有效，护送娇嫩的花时不能传送。
+- 修复了黄蜂在队友菜单背后误出招的问题。菜单和切换快捷键使用相同的检查，操作受阻时会说明原因。
 
-- 想操控黄蜂，需在本机安装《空洞骑士》和《空洞骑士：丝之歌》。先退出游戏，移除独立版角色模组及其冲突文件。用对应渠道的完整安装程序勾选黄蜂。找不到游戏时，请选包含 Hollow Knight Silksong.exe 的文件夹。资源只在本机读取。首次准备完成后如有提示，请退出并再启动一次。
-- 从长椅起身，在安全地点暂停，打开「队友」→「准备情况」→「切换为黄蜂」。战斗、死亡、观战或转场期间请等待。黄蜂的装备、茧和吉欧按成员保存。已同步的茧可以随战役副本带走，换房主前无需先打破。死亡规则照常生效。
-- 没装《丝之歌》也可以用小骑士联机。缺少本地资源时，黄蜂队友显示为带「黄蜂」标记的小骑士。队友之间不传游戏资源。
-- 本次改善远端近战、投射物、强力技能和持续伤害结算，并修复格鲁兹之母战斗中团灭后重试可能缺失首领或幼蝇的问题。少数武器和特效仍可能与本地视角有差异。
+### 战役、碎片与个人奖励
 
-## 如何更新
+- 分头击败战士之梦后，符合条件的共享胜利也计入全队神居准入。旧战役由房主载入，队友重新加入后可直接到门前检查。个人图鉴、成就和精华仍按各自资格处理。第五扇门仍要求本人取得虚空之心。
+- 修复旧个人记录遮盖残破容器等已完成战斗的问题。失落近亲仍是独立的梦境挑战。
+- 修复部分面具碎片和容器碎片在拾取中断时提前记为已领取的问题。如果同一分支的历史记录能证实中断，原地点会重新开放拾取。请回去检查。请保留原战役和备份，无需重开或手动改档。追平仅补符合条件的来源，不会按缺额凭空发放。
+- 达到解救数量后，缺少面具碎片、幼虫之歌或蜕变挽歌的玩家，请本人回幼虫之家检查。已完成送花的战役可回灰色哀悼者的住处。格林之子请在剧情允许时到帐篷领取。易碎护符仍需个人购买，坚固升级仍需本人找迪万办理。
+- 修复赠送吉欧后吉吉可能拒绝腐臭蛋召唤的问题。更新后重进战役，检查暗影位置和剩余蛋数。若暗影已在吉吉屋内，直接回屋回收。队友已协助回收的暗影不会再次出现。
 
-- GitHub 版原用户可通过游戏内更新升级联机本体，后续仍能更新。首次添加黄蜂请运行一次完整安装程序。新版更新助手可以更新已安装的黄蜂组件。只玩小骑士无需额外安装。
-- Nexus 版保持离线，使用同渠道完整包手动更新，保留原勾选。更换渠道前先用原安装程序卸载。修复或移除黄蜂也请用完整安装程序。
-- 请队友一起更新后再使用复制和角色功能。macOS 包仅供实验，需手动安装更新，尚未在 Mac 实机确认。
-- 联机菜单和安装程序增加作者与反馈入口。遇到异常，请双方从「帮助与反馈」导出诊断，记录发生时间、角色和房主。请勿发送房间码、账号凭据或完整存档目录。
+### 战斗、观战与连接
 
+- 减少乱序位置更新造成的敌人回跳，以及 Steam 暂时无法发送时积压的过时位置。攻击、伤害、切房和存档事件继续可靠传输。本地弱网测试验证了这些改动。异地 Steam 体验仍受线路、丢包和帧率影响。
+- 修复愚人试炼的蜈蚣开场提前出现、对应波次缺失，以及模拟者离场时跳回入口的问题。
+- 修复后入场的玩家看不到梦魇之王格林冲刺火焰并缺失对应伤害的问题。修正同一发火蝠命中时伤害数值不一致的问题。旧版玩家负责模拟时仍可能缺少火焰。
+- 修复死亡观战者被选为新的战斗模拟者、倒地位置唤醒敌人，以及梦境战斗离线期间队友团灭后重连黑屏的问题。跨房观战可显示更多独立弹体，复杂场景仍可能缺少部分细节。
+- 修复部分 Boss 入场标题偶尔显示占位文字的问题。切换黄蜂时，如果左移绑定为 L，重叠的工具快捷键会让行。游戏中改键后请重新切换角色。
+- 连接提示会区分邀请无效和入房途中断开。遇到卡顿或队友消失，请两端立即各导出诊断，记下场景和谁先进入。若随后掉线，再各导出一次。若仍缺碎片，请在正常切房后、仍联机时由双方导出诊断。
 
----
+### 安装与更新
 
+请先备份联机存档。已安装 GitHub 版 rc.37 的玩家，在标题画面选择「无缝联机 → 模组更新 → 下载更新 → 退出并安装」。手动安装前请先退出游戏。Windows GitHub 版保留签名自动更新，已启用的黄蜂组件可随之更新。首次启用黄蜂需要完整 Setup 和本机的《丝之歌》。普通小骑士不需要安装《丝之歌》。
 
-## Keep playing when the host is away
+战役格式、Boss 血量规则和个人虚空之心要求保持不变。感谢 Jakob Hellermann 和 [Hornet in Hallownest](https://github.com/jakobhellermann/hkmod-HornetInHallownest) 的贡献者。许可及第三方声明随包提供。
 
-1. Save and allow progress to sync. The host pauses and opens **Teammates → Ready check → Copy campaign**, chooses an online teammate, checks the campaign and time, and confirms.
-2. The recipient opens the same page and confirms an empty slot. Wait for the save to finish before leaving the session. The recipient can then host the copy independently. Everyone rejoins with their usual identity.
-3. The two campaigns progress independently. To hand the campaign back, send the latest copy to another empty slot. No saves are overwritten or merged. Only share with someone you trust.
+## English
 
-The copy includes shared progress and committed personal records, including those of offline members. Individual rewards, death penalties and challenge eligibility stay with their owners. Progress matching stops at Kingsoul. Each player must still earn Void Heart personally. Players with a local character from an earlier test version should join the original campaign and save it once before copying.
+This update simplifies IP invitations, restores missed campaign access and personal pickups, and fixes several combat synchronization issues. Please update the whole party, especially before the Trial of the Fool or Nightmare King Grimm.
 
-## Optional playable Hornet
+### Invite a teammate
 
-The Knight remains the default. Windows builds include the optional [Hornet in Hallownest](https://github.com/jakobhellermann/hkmod-HornetInHallownest) 0.8.0 component by jakobhellermann and contributors.
+- **Host** · Open IP Direct Connect → Create Room. Enter a nickname and keep port 26950 unless you need a different one. Select your campaign. Pause, open Teammates → Invitation, check the address and copy the invitation. Send it privately. You can still host over Steam and IP together.
+- **Guest** · Open IP Direct Connect → Join Room. Enter a nickname, paste the full invitation, check the destination and press Connect. Pasting alone will never connect you. Recent rooms do not store room codes.
+- **If paste is unavailable or a teammate uses an older build**, ask the host to send the address, connection port and room code privately. Expand manual entry on the Join screen, fill in all three fields and press Connect. Keep the code and the full invitation private.
+- With several adapters, choose a network your teammates can reach. Virtual LAN users must join the same network. For port forwarding or SakuraFrp, use UDP and paste the external host and port together on the invitation screen, for example `play.example.org:31000`. The external port can differ from the listening port. An invitation cannot establish a network route.
 
-- To play as Hornet, install Hollow Knight and Silksong locally. Exit the game and remove a standalone copy of the character mod according to its instructions. Use full Setup from your channel and select Hornet. If prompted, select the folder containing Hollow Knight Silksong.exe. Resources are read locally. If prompted after initial preparation, close and reopen the game.
-- Stand up from the bench, pause somewhere safe and choose **Teammates → Ready check → Play as Hornet**. Wait for combat, death, spectating or room transitions to finish before switching. Equipment and cocoon balances follow each player. A synced cocoon can travel with the campaign copy. Normal death penalties still apply.
-- Players without Silksong can join as the Knight. If local resources are unavailable, a teammate playing as Hornet appears as a Knight labeled “Hornet”. Game assets are never sent between players.
-- This version improves remote melee, projectiles, high-damage skills and damage over time. It also addresses missing enemies when retrying Gruz Mother after a wipe. Some weapons and effects may still look different across clients.
+### Teammate travel and character switching
 
-## Updating
+- When the host enables travel, you can travel to a running or jumping teammate if there is safe ground nearby. You can also regroup in eligible boss rooms after the campaign has cleared them.
+- Swinging at empty air or standing near enemies no longer counts as combat. Wait three seconds after taking damage while exploring. You can request travel or switch characters from a bench. Your character stands up first. Boss fights, enclosed challenges, duels and death spectating still block these actions. Carrying a Delicate Flower still prevents travel.
+- Fixed Hornet attacking behind the Teammates menu. The menu and switch shortcut use the same checks and explain why an action is unavailable.
 
-GitHub users can update the core in game and continue receiving core updates. Use full Setup once to add Hornet. The new updater can also update an installed component. Knight-only players need no extra installation.
+### Campaigns, fragments and personal rewards
 
-Nexus remains offline. Update manually with a full package from the same channel and keep your selection. Uninstall with the original installer before switching channels. Use full Setup to repair or remove the optional character.
+- Qualifying shared victories count towards Godhome access even when different teammates defeat different Warrior Dreams. For older campaigns, have the host load the save, rejoin and check the door. Journal kills, achievements and Essence remain personal. Pantheon Five still requires your own Void Heart.
+- A stale personal record can no longer hide campaign victories such as Broken Vessel. Lost Kin remains a separate Dream encounter.
+- Fixed interrupted Mask Shard and Vessel Fragment pickups being recorded too early in some cases. Return to the original location if an earlier save on the same branch can confirm the interruption. Progress matching uses eligible sources. Missing capacity alone does not grant a reward. Keep your campaign and backups. No restart from scratch or manual save editing is required.
+- Once enough grubs have been rescued, visit Grubfather yourself for an eligible Mask Shard, Grubsong or Grubberfly’s Elegy. After a successful flower delivery, check the Grey Mourner’s home. Visit Grimm’s tent for Grimmchild while the quest permits. Buy your own Fragile Charms and pay Divine for upgrades.
+- Fixed Jiji sometimes failing to summon your Shade after you gave away Geo. Rejoin and check the Shade marker and your remaining Rancid Eggs. If the Shade is already in Jiji’s room, recover it there. A Shade recovered with a teammate’s help will stay gone.
 
-Update the whole party before using the new features. The experimental macOS package requires manual updates and has not been tested on Mac hardware.
+### Combat, spectating and connections
 
-The co-op menu and Setup include feedback details. If something goes wrong, have both players export diagnostics under Help and Feedback. Include the time, characters and host role. Keep room codes, credentials and personal save folders private.
+- Reduced enemy snapbacks from out-of-order positions and buildup of stale positions when Steam temporarily refuses sends. Attacks, damage, room changes and saves retain their delivery guarantees. These changes were tested under controlled local network conditions. Routing, packet loss and frame stalls can still affect Steam play between different PCs.
+- Fixed Garpedes appearing early, missing their wave or snapping back to the entrance when control of the Trial of the Fool changes hands.
+- Late arrivals now see the flames from Nightmare King Grimm’s dashes and take damage on contact. Fixed the same Fire Bat hit costing one player a mask and another two. An older client controlling the fight may still omit the trail.
+- Fixed dead spectators being picked to take over combat simulation, downed bodies waking enemies, and a black screen when rejoining after a Dream Boss wipe while away. Cross-room views show more independent projectiles but may still miss details in complex rooms.
+- Fixed occasional placeholder text during boss introductions. When switching to Hornet, a conflicting tool shortcut now yields to movement bound to L. Switch characters again after changing bindings in game.
+- Connection messages distinguish invalid invitations from interruptions during admission. If combat stalls or teammates disappear, both players should export diagnostics immediately and note the room and who entered first. Export again after a disconnect. For missing fragments, both players should export while connected after a normal room change.
 
+### Installation and updates
+
+Back up your co-op saves first. On GitHub rc.37, use **Seamless Co-op → Mod updates → Download update → Quit and install** from the title screen. Close the game before a manual install. GitHub Windows builds retain signed updates for the core and enabled Hornet components. First-time Hornet setup requires the full Setup installer and a local Silksong installation. Regular Knights do not need Silksong.
+
+Campaign format, boss health scaling and personal Void Heart requirements are unchanged. Thanks to Jakob Hellermann and the contributors to [Hornet in Hallownest](https://github.com/jakobhellermann/hkmod-HornetInHallownest). Licenses and third-party notices are included.
+
+## 离线更新 · Offline updates
+
+两份签名离线包只用于更新已有安装。首次启用黄蜂请使用完整安装包。 / Both signed offline packages update existing installations. Use Setup to enable Hornet for the first time.
+
+[仅本体 · Core only](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.38/SeamlessCoop-0.5.0-rc.38.scupdate) · [已安装黄蜂 · Core with installed Hornet](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/download/v0.5.0-rc.38/SeamlessCoop-Hornet-0.5.0-rc.38.scupdate)

@@ -42,6 +42,8 @@ internal sealed class SteamTiming {
     private int _slot = -1, _routed, _stale, _taken, _queued;
     private int _partial, _badFrame, _badPacket, _accepted, _older;
     private long _total, _frame, _frameTotal;
+    private long _lastNativeUs;
+    private int _nativeGap, _pumpMs, _limits, _poses, _draws, _offset;
     internal static long Now => Stopwatch.GetTimestamp();
     internal (string Route, int Ping, long QueueMs)? Link { get; set; }
     internal (long Ack, int Slow)? LastWindow { get; private set; }
@@ -50,9 +52,32 @@ internal sealed class SteamTiming {
     // Only the remote client's Unity pump uses this slot. Adjacent visual-only
     // samples of one player in the same drain cannot render between callbacks.
     private PlayerUpdate _position;
+    private EntityUpdate _motion;
+    private int _merged, _moving, _gapMs;
+    private long _lastMotion;
     internal bool MergePosition(IPacketData data) {
         var last = _position;
+        var prior = _motion;
         _position = null;
+        _motion = null;
+        if (data is EntityUpdate motion && motion.UpdateTypes.Contains(EntityUpdateType.Position)) {
+            var now = _frame;
+            if (_lastMotion != 0 && now != _lastMotion)
+                _gapMs = System.Math.Max(_gapMs, Ms(now - _lastMotion));
+            _lastMotion = now;
+            _moving++;
+            // Only adjacent, pure samples of one incarnation within this pump.
+            // There can be no intermediate render or action in the queued callbacks.
+            if (!motion.OnlyPosition) return false;
+            _motion = motion;
+            if (prior == null || prior.Id != motion.Id || prior.Room != motion.Room ||
+                prior.Epoch != motion.Epoch || !(prior.SourceFrame < motion.SourceFrame)) return false;
+            prior.Position = motion.Position;
+            prior.SourceFrame = motion.SourceFrame;
+            _motion = prior;
+            _merged++;
+            return true;
+        }
         if (data is not PlayerUpdate current || current.UpdateTypes.Count != 1 ||
             !current.UpdateTypes.Contains(PlayerUpdateType.Position)) return false;
         if (last == null || last.Id != current.Id) {
@@ -120,6 +145,7 @@ internal sealed class SteamTiming {
 
     internal void Frame() {
         _position = null;
+        _motion = null;
         var now = Now;
         Delivery.BeginFrame(now * 1000 / Stopwatch.Frequency);
         if (_frame != 0) {
@@ -130,7 +156,27 @@ internal sealed class SteamTiming {
         _frame = now;
     }
 
-    internal void Receive(long microseconds, int batch, bool fullSegment) {
+    // Native message receipt and Unity polling use separate clocks. Keep intervals
+    // in their own clock domains. These counters are all on the Unity thread.
+    internal void Pumped(int received) {
+        if (received == SteamFrame.BatchSize) _limits++;
+        _pumpMs = System.Math.Max(_pumpMs, Ms(Now - _frame));
+    }
+
+    internal void Applied() => _poses++;
+
+    // Count only actual draw-only enemy offsets, in thousandths of a world unit.
+    internal void Drawn(float distance) {
+        _draws++;
+        _offset = System.Math.Max(_offset, (int) (distance * 1000 + .5f));
+    }
+
+    internal void Receive(long microseconds, int batch, bool fullSegment, long arrivalUs = 0) {
+        if (arrivalUs > _lastNativeUs) {
+            if (_lastNativeUs > 0)
+                _nativeGap = System.Math.Max(_nativeGap, (int) ((arrivalUs - _lastNativeUs) / 1000));
+            _lastNativeUs = arrivalUs;
+        }
         _messages++;
         if (fullSegment) _frag++;
         _batch = System.Math.Max(batch, _batch);
@@ -145,7 +191,12 @@ internal sealed class SteamTiming {
                 $"dispatch={_dispatch} native={_native} batch={_batch} rx={_messages} full={_frag} " +
                 $"frames={_frames} frame={Mean(Ms(_frameTotal), _frames)} slow={_slow} " +
                 $"slot={_slot} routed={_routed} stale={_stale} taken={_taken} queued={_queued} " +
-                $"partial={_partial} badFrame={_badFrame} badPacket={_badPacket} ok={_accepted} older={_older}";
+                $"partial={_partial} badFrame={_badFrame} badPacket={_badPacket} ok={_accepted} older={_older} " +
+                $"motion={_moving} merged={_merged} motionGap={_gapMs} " +
+                $"nativeGap={_nativeGap} pump={_pumpMs} limits={_limits} poses={_poses} draws={_draws} offset={_offset}";
+            _nativeGap = _pumpMs = _limits = _poses = _draws = _offset = 0;
+            _moving = _merged = _gapMs = 0;
+            _lastMotion = 0;
             _samples = _peak = _delta = _events = _eventPeak = _native = _dispatch = 0;
             _frames = _slow = _batch = _messages = _frag = 0;
             _slot = -1;

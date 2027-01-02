@@ -25,6 +25,7 @@ internal class ServerUpdatePacket : UpdatePacket<ServerUpdatePacketId> {
             through + unchecked((short) (origin - through));
 
         private void Filter(Dictionary<ServerUpdatePacketId, IPacketData> data, long position) {
+            if (data.TryGetValue(ServerUpdatePacketId.EntityUpdate, out var motion)) EntityUpdate.Stamp(motion, position);
             if (!data.TryGetValue(ServerUpdatePacketId.SaveUpdate, out var field)) return;
             var values = ((RawPacketDataCollection) field).DataInstances;
             var ids = SaveDataMapping.Instance.PlayerDataIndices;

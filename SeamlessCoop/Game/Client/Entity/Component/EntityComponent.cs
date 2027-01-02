@@ -99,5 +99,6 @@ internal enum EntityComponentType : ushort {
     OwnedContact,
     DetachedFlight,
     DropOrigin,
-    NativeStrike // v25 LiftControl slot, a transient lease-bound stroke
+    NativeStrike, // v25 LiftControl slot, a transient lease-bound stroke
+    PooledTrail // one live emission, no admission history
 }

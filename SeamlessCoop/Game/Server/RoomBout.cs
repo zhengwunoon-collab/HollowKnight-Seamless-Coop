@@ -57,9 +57,17 @@ internal sealed class RoomBout {
     private long _deadline, _closing;
     private int Alive => _seats.Values.Count(s => s.State == Entry.Accepted);
     internal bool Empty => _seats.Count == 0;
-    internal bool TravelReady(ushort id, ulong login, uint visit) =>
-        _phase == Round.Idle && _seats.TryGetValue(id, out var seat) && seat.Login == login &&
-        seat.Visit == visit && seat.Ready;
+    internal MoveBlock TravelBlock(ushort id, ulong login, uint visit, bool cleared) {
+        if (!_seats.TryGetValue(id, out var seat) || seat.Login != login || seat.Visit != visit)
+            return MoveBlock.Loading;
+        if (_phase is Round.Countdown or Round.Live && seat.State is Entry.Accepted or Entry.Out)
+            return MoveBlock.Duel;
+        if (seat.InCombat && !cleared) return MoveBlock.Encounter;
+        if (seat.Real <= 0 || (seat.Flags & Condition.TravelOnly) == 0 &&
+            (seat.Flags & (Condition.Ready | Condition.Interrupted)) != Condition.Ready)
+            return MoveBlock.Control;
+        return MoveBlock.None;
+    }
 
     internal RoomBout(Action<ushort, Observation> send, Func<uint> next, byte mode, uint revision) {
         _send = send;

@@ -177,8 +177,9 @@ internal sealed class SteamworksPlatform : ISteamPlatform, IPartyPresence, IStea
                     from = message.m_identityPeer.GetSteamID().m_SteamID;
                     Marshal.Copy(message.m_pData, buffer, 0, length);
                     _received++;
-                    Timing.Receive(SteamNetworkingUtils.GetLocalTimestamp().m_SteamNetworkingMicroseconds -
-                        message.m_usecTimeReceived.m_SteamNetworkingMicroseconds, _batchCount, length == SteamFrame.MaxSize);
+                    long arrival = message.m_usecTimeReceived.m_SteamNetworkingMicroseconds;
+                    Timing.Receive(SteamNetworkingUtils.GetLocalTimestamp().m_SteamNetworkingMicroseconds - arrival,
+                        _batchCount, length == SteamFrame.MaxSize, arrival);
                     return length;
                 } finally {
                     SteamNetworkingMessage_t.Release(pointer);

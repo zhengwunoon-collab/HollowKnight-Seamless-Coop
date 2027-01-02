@@ -27,6 +27,17 @@ internal sealed class BenchSeating {
         UnityEngine.SceneManagement.SceneManager.GetActiveScene() && HeroController.instance &&
         HeroController.instance.transform == _knight;
 
+    // Only the actual resting FSM may release the actor. Never replay a rest or
+    // write atBench by hand (the visitor uses that edge for tool replenishment).
+    private PlayMakerFSM AtRest => Resting ? FSMUtility.LocateFSM(_bench.gameObject, "Bench Control") : null;
+    internal bool CanStand => AtRest is { ActiveStateName: "Resting" };
+    internal bool Stand() {
+        var bench = AtRest;
+        if (!bench || bench.ActiveStateName != "Resting") return false;
+        bench.SendEvent("GET UP");
+        return true;
+    }
+
     internal void EnterState(FsmState state) {
         var bench = state.Fsm.GameObject.transform;
         // Follow the authored Bench Control even while the local Knight is standing.

@@ -52,7 +52,10 @@ internal class ClientPlayerData : IClientPlayer {
         _appearance = next;
     }
 
-    internal Collider2D LiveBody => IsInLocalScene && !IsDead && PlayerObject && PlayerObject.activeInHierarchy &&
+    // Death hides the remote body but retains its container for revival.
+    // Camera wake-up does not require an initialized collision body.
+    internal bool AliveInScene => IsInLocalScene && !IsDead;
+    internal Collider2D LiveBody => AliveInScene && PlayerObject && PlayerObject.activeInHierarchy &&
         PlayerObject.TryGetComponent(out Collider2D body) && body.enabled ? body : null;
 
     /// <inheritdoc />

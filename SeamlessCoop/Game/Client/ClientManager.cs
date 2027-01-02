@@ -322,6 +322,11 @@ internal partial class ClientManager : IClientManager {
             if (_uiManager.SelectedCampaign is {} campaign) {
                 var progress = campaign.ReadProgress();
                 var world = new Dictionary<ushort, byte[]>(progress.GlobalSaveData);
+                // The local owner has no guest CurrentSave. Include shared access
+                // from participant-only trial and troupe receipts on this path too.
+                foreach (var name in progress.CampaignAccess())
+                    if (!PlayerData.instance.unlockedBossScenes.Contains(name))
+                        PlayerData.instance.unlockedBossScenes.Add(name);
                 if (progress.PlayerSaveData.TryGetValue(_modSettings.AuthKey, out var local)) {
                     progress.ProjectDoors(world, local);
                     SaveManager.RestoreHostStatues(local);
@@ -334,7 +339,7 @@ internal partial class ClientManager : IClientManager {
                     SaveDataMapping.BattleCleared);
                 SaveDataMapping.Instance.RemoveLegacyPersonalFields(world);
                 // The local host loads a native save plus this overlay, never the guest's CurrentSave.
-                if (local != null) progress.ProjectGrubCharms(world, local);
+                if (local != null) Server.Save.ServerSaveData.ProjectGrubRewards(world, world, local);
                 _saveManager.SetSaveWithData(new CurrentSave { SaveData = world });
                 if (campaign.Members.PlayerSaveData.TryGetValue(_modSettings.AuthKey, out var character)) {
                     // Host bootstrap ignores player echoes. A legacy native
@@ -859,7 +864,7 @@ internal partial class ClientManager : IClientManager {
         _netClient.UpdateManager.SpawnLives = new();
         Logger.Info($"[Seamless Phase0] negotiatedFullSync={_fullSynchronisation}");
 
-        _saveManager.ResetLastPlayerData();
+        _saveManager.ResetLastPlayerData(_fullSynchronisation ? serverInfo.CurrentSave.SaveData : null);
         _saveManager.AwaitingAdmission = _fullSynchronisation && serverInfo.FixedLoot &&
             !_autoConnect && serverInfo.CurrentSave.NewForPlayer;
         _saveManager.Doors.Load(_fullSynchronisation && serverInfo.FixedLoot, serverInfo.CurrentSave.SaveData, _username);

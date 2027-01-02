@@ -8,6 +8,7 @@ using Hkmp.Game.Client;
 using Hkmp.Game.Client.Entity;
 using Hkmp.Game.Client.Save;
 using Hkmp.Game.Server;
+using Hkmp.Networking;
 using Hkmp.Networking.Packet.Data;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -54,8 +55,11 @@ internal sealed partial class SessionMenu : GameStyledMenu {
     internal static Networking.Transport.SteamSession Steam;
     private MenuButton _invite;
     private const int CodePage = 4, RemovePage = 5;
-    private MenuButton _codeButton, _toggleCode;
-    private Text _code, _copyStatus, _removeQuestion;
+    private MenuButton _codeButton, _toggleCode, _copyInvitation;
+    private Text _code, _copyStatus, _removeQuestion, _endpoint;
+    private List<(string Name, string Address)> _adapters;
+    private int _adapter, _advertisedPort;
+    private string _advertisedHost;
     private ServerPlayerData _removal;
 
     private const int PartnersPage = 0, AmountPage = 1, ConfirmPage = 2, MatchPage = 3;
@@ -263,7 +267,7 @@ internal sealed partial class SessionMenu : GameStyledMenu {
             if (Steam?.CanInvite == true) Steam.Invite();
             else _inviteWarning = Time.unscaledTime + 6;
         }, 30, 415);
-        _codeButton = AddButton(controls, Label("gameCode"), ShowCode, 30, 375);
+        _codeButton = AddButton(controls, Label("ipInvite"), ShowCode, 30, 375);
         _statusButton = AddButton(controls, Label("roomPage"), ShowStatus, 30, 415);
         _combatButton = AddButton(controls, string.Empty, CombatAction, 30, 380);
         // A host can have all four actions above at once. Keep matching
@@ -303,10 +307,24 @@ internal sealed partial class SessionMenu : GameStyledMenu {
         _matchConfirm = AddButton(match, Label("matchConfirm"), ConfirmMatch);
 
         var code = NewPage(CodePage);
+        _endpoint = AddText(code, string.Empty, 32);
+        _endpoint.supportRichText = false;
+        _endpoint.GetComponent<LayoutElement>().preferredHeight = 108;
+        _endpoint.resizeTextForBestFit = true;
+        _endpoint.resizeTextMinSize = 21;
+        _endpoint.resizeTextMaxSize = 32;
+        AddText(code, Label("ipChoose"), 28).GetComponent<LayoutElement>().preferredHeight = 76;
+        // Keep the common one-adapter path on Copy. Without a destination the
+        // existing focus order skips the disabled action and goes to the picker.
+        _copyInvitation = AddButton(code, Label("ipCopy"), CopyInvitation);
+        var addresses = AddRow(code, "Addresses", 76);
+        AddButton(addresses, Label("ipNext"), NextAdapter, 32, 735);
+        AddButton(addresses, Label("ipMapped"), PasteMapping, 32, 735);
         _code = AddText(code, string.Empty, 40);
-        _toggleCode = AddButton(code, Label("showCode"), ToggleCode);
-        AddButton(code, Label("copyCode"), CopyCode);
-        _copyStatus = AddText(code, string.Empty, 32);
+        var codes = AddRow(code, "Code", 76);
+        _toggleCode = AddButton(codes, Label("showCode"), ToggleCode, 32, 735);
+        AddButton(codes, Label("copyCode"), CopyCode, 32, 735);
+        _copyStatus = AddText(code, string.Empty, 30);
 
         var remove = NewPage(RemovePage);
         _removeQuestion = AddText(remove, string.Empty, 38);
@@ -511,27 +529,34 @@ internal sealed partial class SessionMenu : GameStyledMenu {
         if (gm && gm.isPaused && !gm.IsInSceneTransition) gm.StartCoroutine(gm.PauseGameToggle());
     }
 
+    private bool _switching;
+
     private void SelectHero() {
-        if (Busy || CurrentPage != StatusPage) return;
-        if (PlayableHero.Current is not { CanSwitch: true } actor || PlayerData.instance.atBench) {
-            _readiness.text = Label(PlayableHero.Current?.CanSwitch == true ? "standToSwitch" : "hornetMissing");
+        if (_switching || Busy || CurrentPage != StatusPage) return;
+        if (PlayableHero.Current is not { CanSwitch: true } actor) {
+            _readiness.text = Label("hornetMissing");
             _nextRefresh = Time.unscaledTime + 5;
             return;
         }
         var gm = global::GameManager.instance;
-        if (!actor.SafeToSwitch(true)) {
-            _readiness.text = Label("switchUnsafe");
+        var reason = actor.SwitchCheck(true);
+        if (reason is not (MoveBlock.None or MoveBlock.Action)) {
+            _readiness.text = KnightCombat.Instance.Explain(reason, true, false);
             _nextRefresh = Time.unscaledTime + 5;
             return;
         }
-        gm.StartCoroutine(SwitchAfterPause(gm, actor));
+        gm.StartCoroutine(SwitchAfterPause(gm, actor, KnightCombat.Instance.CurrentVisit));
     }
 
-    private static IEnumerator SwitchAfterPause(global::GameManager gm, PlayableHero actor) {
+    private IEnumerator SwitchAfterPause(global::GameManager gm, PlayableHero actor, uint visit) {
         var before = actor.IsHornet;
-        yield return gm.PauseGameToggle();
-        // PressSwitchBind rechecks both actors and this visit after the pause fade.
-        if (PlayableHero.Current == actor && actor.IsHornet == before) actor.Switch();
+        _switching = true;
+        try {
+            yield return gm.PauseGameToggle();
+            // PressSwitchBind rechecks the live actor after the pause fade.
+            if (PlayableHero.Current == actor && actor.IsHornet == before && KnightCombat.Instance.CurrentVisit == visit)
+                actor.Switch();
+        } finally { _switching = false; }
     }
 
     private void ShowStatus() {
@@ -634,7 +659,67 @@ internal sealed partial class SessionMenu : GameStyledMenu {
         if (Busy || Host == null) return;
         if (Host.GameCode == null) return;
         ClearHostPage();
+        _adapters = DirectInvitation.Adapters();
+        _adapter = -1;
+        _advertisedHost = null;
+        if (_adapters.Count == 1) NextAdapter();
+        else DrawAddress();
         ShowPage(CodePage);
+    }
+
+    private void DrawAddress() {
+        var source = _adapter >= 0 ? $"{_adapter + 1}/{_adapters.Count}  {_adapters[_adapter].Name}" :
+            _advertisedHost == null ? Label("ipNext") : Label("ipExternal");
+        var endpoint = _advertisedHost == null ? "—" : $"{_advertisedHost}:{_advertisedPort}";
+        _copyInvitation.interactable = _advertisedHost != null;
+        _endpoint.text = Label("ipListen") + $"  {Host.ListeningPort}    ·    {source}\n{endpoint}";
+        _copyStatus.text = "";
+    }
+
+    private void NextAdapter() {
+        if (Busy || Host?.GameCode == null) return;
+        if (_adapters.Count == 0) {
+            _copyStatus.text = Label("ipNeedsAddress");
+            return;
+        }
+        _adapter = (_adapter + 1) % _adapters.Count;
+        _advertisedHost = _adapters[_adapter].Address;
+        _advertisedPort = Host.ListeningPort;
+        DrawAddress();
+    }
+
+    private void PasteMapping() {
+        if (Busy || Host?.GameCode == null) return;
+        string text;
+        try { text = GUIUtility.systemCopyBuffer; }
+        catch (UnityException) { text = null; }
+        _adapter = -1;
+        if (!DirectInvitation.Mapping(text, out _advertisedHost, out _advertisedPort)) {
+            DrawAddress();
+            _copyStatus.text = Label("ipNeedsAddress");
+            return;
+        }
+        DrawAddress();
+    }
+
+    private void CopyInvitation() {
+        if (Busy || Host?.GameCode is not { } code) return;
+        if (_advertisedHost == null) {
+            _copyStatus.text = Label("ipNeedsAddress");
+            return;
+        }
+        CopyPrivate(DirectInvitation.Format(_advertisedHost, _advertisedPort, code), "ipCopied");
+    }
+
+    private void CopyPrivate(string text, string success) {
+        try {
+            GUIUtility.systemCopyBuffer = text;
+            if (GUIUtility.systemCopyBuffer == text) {
+                _copyStatus.text = Label(success);
+                return;
+            }
+        } catch (UnityException) { }
+        _copyStatus.text = Label("ipClipboard");
     }
 
     private void ToggleCode() {
@@ -646,13 +731,14 @@ internal sealed partial class SessionMenu : GameStyledMenu {
 
     private void CopyCode() {
         if (Busy || Host?.GameCode is not { } code) return;
-        GUIUtility.systemCopyBuffer = code;
-        _copyStatus.text = Label("copiedCode");
+        CopyPrivate(code, "copiedCode");
     }
 
     private void ClearHostPage() {
         _removal = null;
-        _code.text = _copyStatus.text = string.Empty;
+        _advertisedHost = null;
+        _adapters = null;
+        _endpoint.text = _code.text = _copyStatus.text = string.Empty;
         SetButtonText(_toggleCode, Label("showCode"));
     }
 
@@ -711,8 +797,9 @@ internal sealed partial class SessionMenu : GameStyledMenu {
 
     private void Travel(int row) {
         if (Busy || _actions == null || _partners[row] == null) return;
-        if (!KnightCombat.Instance.RequestTravel(_partners[row])) {
-            _partnersMessage.text = Label("travelUnsafe");
+        var reason = KnightCombat.Instance.RequestTravel(_partners[row]);
+        if (reason != MoveBlock.None) {
+            _partnersMessage.text = KnightCombat.Instance.Explain(reason, false, false);
             _nextRefresh = Time.unscaledTime + 3;
         }
     }
@@ -827,7 +914,7 @@ internal sealed partial class SessionMenu : GameStyledMenu {
             HelpPage => "helpFeedback",
             AmountPage or ConfirmPage => "giveGeo",
             RemovePage => "removeGuest",
-            CodePage => "gameCode",
+            CodePage => "ipInvite",
             GearPage => "gear",
             MatchPage => "matchHostOnly",
             SourcesPage => "matchPick",

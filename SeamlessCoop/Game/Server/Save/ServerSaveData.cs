@@ -20,45 +20,10 @@ internal partial class ServerSaveData {
     internal const string MotherStatue = "Flukemarm Boss Scene";
     internal const string WatcherStatue = "Watcher Knights Boss Scene";
     internal const string VesselStatue = "Broken Vessel Boss Scene";
-    private static readonly Dictionary<string, string> RoomStatues = new() {
-        [BossRoster.WatcherRoom] = WatcherStatue,
-        [BossRoster.VesselRoom] = VesselStatue,
-        [BossRoster.GuardianRoom] = GuardianStatue,
-        [BossRoster.EnragedRoom] = EnragedStatue,
-        [BossRoster.GardensRoom] = "Traitor Lord Boss Scene",
-        [BossRoster.CollectorRoom] = "Collector Boss Scene",
-        [BossRoster.NoskRoom] = "Nosk Boss Scene",
-        [BossRoster.HiveRoom] = "Hive Knight Boss Scene",
-        [BossRoster.GruzRoom] = "Gruz Boss Scene",
-        [BossRoster.MawlekRoom] = "Brooding Mawlek Boss Scene",
-    };
-
-    internal static bool IsCampaignStatue(string name) => RoomStatues.ContainsValue(name) ||
-        name is FalseKnightStatue or LordsStatue or SoulStatue or DefenderStatue or MotherStatue or ArchiveStatue;
-
-    internal static string StatueFor(ushort index) {
-        var data = SaveDataMapping.Instance;
-        if (data.PlayerDataIndices.TryGetValue(index, out var flag)) return StatueFor(flag);
-        return data.PersistentBoolIndices.TryGetValue(index, out var key) &&
-            RoomStatues.TryGetValue(key.SceneName, out var statue) && key == SaveDataMapping.BattleKey(key.SceneName)
-            ? statue : null;
-    }
     internal const string GuardianStatue = "Crystal Guardian Boss Scene";
     internal const string EnragedStatue = "Crystal Guardian 2 Boss Scene";
     internal const string SoulStatue = "Soul Master Boss Scene";
     internal const string LordsStatue = "Mantis Lords Boss Scene";
-    internal static string StatueFor(string clear) => clear switch {
-        FalseKnightClear => FalseKnightStatue,
-        BossRoster.LordsClear => LordsStatue,
-        BossRoster.SoulClear => SoulStatue,
-        BossRoster.GuardianClear => GuardianStatue,
-        BossRoster.ChargerClear => "Mega Moss Charger Boss Scene",
-        BossRoster.BuzzerClear => "Vengefly Boss Scene",
-        BossRoster.DefenderClear => DefenderStatue,
-        BossRoster.MotherClear => MotherStatue,
-        BossRoster.ArchiveClear => ArchiveStatue,
-        _ => null
-    };
     internal const string BossSceneList = "unlockedBossScenes";
 
     internal static bool IsSet(Dictionary<ushort, byte[]> data, ushort index) =>
@@ -89,17 +54,6 @@ internal partial class ServerSaveData {
     internal static List<string> BossScenes(byte[] encoded) => encoded == null
         ? new List<string>()
         : (List<string>) EncodeUtil.DecodeSaveDataValue(BossSceneList, encoded);
-
-    internal void GrantStatue(string member, string statue) {
-        if (!PlayerSaveData.TryGetValue(member, out var personal))
-            PlayerSaveData[member] = personal = new Dictionary<ushort, byte[]>();
-        var index = SaveDataMapping.Instance.PlayerDataIndices.GetByFirst(BossSceneList);
-        personal.TryGetValue(index, out var previous);
-        var scenes = BossScenes(previous);
-        if (scenes.Contains(statue)) return;
-        scenes.Add(statue);
-        personal[index] = EncodeUtil.EncodeSaveDataValue(scenes);
-    }
 
     public OrdinaryWorld OrdinaryWorld { get; set; } = new();
     // Shares the authenticated personal-save key. Only the opaque owner ID is for room actors.
@@ -134,6 +88,7 @@ internal partial class ServerSaveData {
             foreach (var item in GodseekerOverrides) data[item.Key] = item.Value;
         }
         var map = SaveDataMapping.Instance;
+        IncludeStatues(data, CampaignAccess());
         // Only first admission reaches here. The global flag alone cannot
         // distinguish an unpaid veteran from someone who spent their Essence.
         var receipt = WarriorEssence.Receipt(data);
@@ -145,7 +100,7 @@ internal partial class ServerSaveData {
         if (receipt != 0) data[WarriorEssence.ReceiptIndex] = System.BitConverter.GetBytes(receipt);
         if (GlobalSaveData.TryGetValue(map.PlayerDataIndices["grubsCollected"], out var rescued)) {
             data[map.PlayerDataIndices["grubRewards"]] = rescued;
-            ProjectGrubCharms(data, data);
+            ProjectGrubRewards(GlobalSaveData, data, data);
         }
         if (IsSet(GlobalSaveData, map.PlayerDataIndices["xunFlowerGiven"]))
             data[map.ClosedFlower] = System.BitConverter.GetBytes(1);
@@ -157,15 +112,20 @@ internal partial class ServerSaveData {
     }
 
     // In Crossroads_38 the King's cursor gates GIVE, while each Reward's
-    // Activated bit restores its loose shiny. Keep historical Geo and other
+    // Activated bit restores its loose pickup. Keep historical Geo and other
     // milestones closed. Never advance an existing Knight's native queue.
-    internal void ProjectGrubCharms(Dictionary<ushort, byte[]> snapshot, Dictionary<ushort, byte[]> personal) {
+    internal static void ProjectGrubRewards(Dictionary<ushort, byte[]> world,
+        Dictionary<ushort, byte[]> snapshot, Dictionary<ushort, byte[]> personal) {
         var map = SaveDataMapping.Instance;
         var fields = map.PlayerDataIndices;
-        if (!GlobalSaveData.TryGetValue(fields["grubsCollected"], out var rescued) || rescued.Length != sizeof(int) ||
+        if (!world.TryGetValue(fields["grubsCollected"], out var rescued) || rescued.Length != sizeof(int) ||
             !personal.TryGetValue(fields["grubRewards"], out var cursor) || cursor.Length != sizeof(int)) return;
         var released = System.Math.Min(System.BitConverter.ToInt32(rescued, 0), System.BitConverter.ToInt32(cursor, 0));
         ushort Item(string id) => map.PersistentBoolIndices[new PersistentItemKey { SceneName = "Crossroads_38", Id = id }];
+        // Reward 5 activates the original, separately receipted Heart Piece.
+        // A partial imported inventory cannot identify which piece is missing.
+        if (released >= 5 && !IsSet(personal, Item("Heart Piece")) && MatchProgress.CanRestoreMaskPiece(personal))
+            snapshot[Item("Reward 5")] = [1];
         if (released >= 10 && !IsSet(personal, fields["gotCharm_3"]) && !IsSet(personal, Item("Shiny Item Grubsong")))
             snapshot[Item("Reward 10")] = [1];
         // Grubberfly's native Shiny Control checks the personal charm flag directly.
@@ -340,6 +300,16 @@ internal partial class ServerSaveData {
     internal static void RestoreWorld(Dictionary<ushort, byte[]> world, System.Func<string, bool> earned) {
         var map = SaveDataMapping.Instance;
         var fields = map.PlayerDataIndices;
+        // Each committed bottle proves one rescue, including the three in
+        // the Tower sharing a single pin. Sparse legacy records cannot lower
+        // a higher native total. Do not add the two representations together.
+        var grubs = fields["grubsCollected"];
+        var bottles = world.Count(pair => pair.Value is [1] &&
+            map.PersistentBoolIndices.TryGetValue(pair.Key, out var bottle) && SaveDataMapping.IsGrub(bottle));
+        if (bottles > 0 && (!world.TryGetValue(grubs, out var total) ||
+            total.Length == sizeof(int) && System.BitConverter.ToInt32(total, 0) < bottles))
+            world[grubs] = System.BitConverter.GetBytes(bottles);
+
         // Restore only equivalent persistent and PlayerData readers. Neither
         // a nearby boss nor a personal kill proves a switch was operated.
         RestorePairs(SaveDataMapping.SwitchFlags);
@@ -404,6 +374,8 @@ internal partial class ServerSaveData {
         var map = SaveDataMapping.Instance;
         RestoreGodhome();
         RestoreWorld(GlobalSaveData, name => PlayerSaveData.Values.Any(record => IsSet(record, map.PlayerDataIndices[name])));
+        var access = CampaignAccess().ToArray();
+        foreach (var member in PlayerSaveData.Values) IncludeStatues(member, access);
         // A previous world image is not evidence of either personal kill.
         // Native host and per-member source records remain intact.
         foreach (var key in map.PersistentBoolVarProperties.Keys.Where(SaveDataMapping.IsMaggot))
@@ -500,13 +472,19 @@ internal partial class ServerSaveData {
         // the member's own entries below, independently of ending history.
         SaveDataMapping.Instance.RemoveLegacyPersonalFields(saveData);
         foreach (var data in playerSaveData) {
-            saveData[data.Key] = data.Value;
+            // Never let a stale member entry reopen (or complete) an encounter,
+            // gate or switch. Preserve the original record for migration.
+            if (!SaveDataMapping.Instance.WorldOwned(data.Key) ||
+                // Ritual departure is the one member override accepted by OnSaveUpdate.
+                data.Key == indices["divineInTown"] && data.Value is [0] && IsSet(playerSaveData, indices["legEaterLeft"]))
+                saveData[data.Key] = data.Value;
         }
         saveData.Remove(SaveDataMapping.Instance.MatchedMap);
         saveData.Remove(SaveDataMapping.Instance.MatchedCharms);
         ProjectDoors(saveData, playerSaveData);
+        IncludeStatues(saveData, CampaignAccess());
         MatchProgress.ProjectAbilityPickups(playerSaveData, saveData);
-        ProjectGrubCharms(saveData, playerSaveData);
+        ProjectGrubRewards(GlobalSaveData, saveData, playerSaveData);
         RestoreRespawn(saveData);
 
         currentSave.SaveData = saveData;

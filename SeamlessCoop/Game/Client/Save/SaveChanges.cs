@@ -58,8 +58,21 @@ internal partial class SaveChanges {
         return null;
     }
 
+    internal bool MansionPiece;
+
     internal void NoteBranchReader(On.HutongGames.PlayMaker.Actions.PlayerDataBoolTest.orig_OnEnter orig,
         PlayerDataBoolTest action) {
+        // The grave was already complete at admission. Release only the native
+        // loose pickup, never Xun's conversation, achievement or personal flag.
+        if (MansionPiece && action.boolName?.Value == "xunRewardGiven" &&
+            action.Fsm.GameObject.scene.name == "Room_Mansion" && action.Fsm.GameObject.name == "Heart Piece Folder" &&
+            action.Fsm.Name == "Activate" && action.State.Name == "Check" &&
+            PlayerData.instance.xunFlowerGiven && !PlayerData.instance.xunRewardGiven &&
+            PlayerData.instance.maxHealthBase < 9 && !PlayerData.instance.heartPieceMax) {
+            action.Fsm.Event(action.isTrue);
+            action.Finish();
+            return;
+        }
         // The troupe's departure must not strand an existing owner's personal
         // notch. Town's native fallback still checks gotGrimmNotch and handles
         // pickup. Never fake a banishment for Divine, Nymm or other readers.

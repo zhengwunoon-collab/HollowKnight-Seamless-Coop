@@ -10,6 +10,7 @@ namespace Hkmp.Game.Server;
 /// Class containing all the relevant data managed by the server about an entity.
 /// </summary>
 internal class ServerEntityData {
+    internal EntityUpdate.PositionOrder Positions;
     public bool ArenaMember { get; set; }
     internal EntityTarget Target { get; set; }
     internal ulong ProtectionStamp;

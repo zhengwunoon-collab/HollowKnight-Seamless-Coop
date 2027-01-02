@@ -70,6 +70,15 @@ internal class TextComponent : Component, ITextComponent {
         outline.effectColor = Color.black;
     }
 
+    internal void FitAddress() {
+        GameObject.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.Unconstrained;
+        _textObject.rectTransform.sizeDelta = new Vector2(1400f, 120f);
+        _textObject.verticalOverflow = VerticalWrapMode.Truncate;
+        _textObject.resizeTextMinSize = 16;
+        _textObject.resizeTextMaxSize = 30;
+        _textObject.resizeTextForBestFit = true;
+    }
+
     internal void UsePlainText() => _textObject.supportRichText = false;
 
     internal void IgnorePointer() => _textObject.raycastTarget = false;

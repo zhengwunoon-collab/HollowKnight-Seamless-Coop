@@ -92,14 +92,14 @@ internal abstract partial class ServerManager {
         var character = data.Character != null ? CharacterRecord.Read(data.Character) : null;
         if (data.Character != null && (!peer.CharacterRecords || character == null ||
             data.Kind is ShadeChangeKind.Summon or ShadeChangeKind.Reveal)) return;
-        // Add even gifts whose delivery is still in flight. Client snapshots exclude applied gifts.
-        var wallet = (long)data.Wallet + peer.Gifts.Net;
-        if (wallet is < 0 or > GeoGift.Limit) return;
-        data.Wallet = (int)wallet;
         var member = peer.AuthKey;
         ServerSaveData.Shades.TryGetValue(member, out var life);
         if (data.Sequence <= (life?.Sequence ?? 0)) return;
         if (data.Kind is ShadeChangeKind.Summon or ShadeChangeKind.Reveal) {
+            // Jiji sends only a ritual edge. There is no wallet to rebase against
+            // this login's gifts (a net giver would otherwise appear overdrawn).
+            if (data.Wallet != 0 || data.Pool != 0 || data.Limited || data.Appearance != null ||
+                data.Loot != null || data.Economy != null) return;
             if (peer.CurrentScene != ShadeRoster.RitualRoom || peer.Room.Visit == 0 ||
                 life == null || data.Generation != life.Generation) return;
             peer.ShadeSequence = data.Sequence;
@@ -123,6 +123,10 @@ internal abstract partial class ServerManager {
             }
             return;
         }
+        // Add even gifts whose delivery is still in flight. Client snapshots exclude applied gifts.
+        var wallet = (long)data.Wallet + peer.Gifts.Net;
+        if (wallet is < 0 or > GeoGift.Limit) return;
+        data.Wallet = (int)wallet;
         if (data.Loot != null && (!ServerSaveData.FixedLoot || !ValidateFixedLoot(member, data.Loot))) return;
         if (data.Economy is {} economy && !AcceptNailEconomy(peer, data, economy)) return;
         if (data.Kind == ShadeChangeKind.Birth) {

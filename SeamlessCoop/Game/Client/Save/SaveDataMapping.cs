@@ -165,6 +165,9 @@ internal class SaveDataMapping {
         SceneName = "Ruins1_31", Id = OrdinaryArenaScenes.Controller("Ruins1_31b")
     };
 
+    internal static PersistentItemKey WaveKey(string scene) => scene == "Ruins1_31b" ? SanctumClear :
+        new PersistentItemKey { SceneName = scene, Id = OrdinaryArenaScenes.Controller(scene) };
+
     internal static PersistentItemKey BattleKey(string room) => room switch {
         BossRoster.VesselRoom => VesselClear,
         BossRoster.HiveRoom => HiveClear,
@@ -242,9 +245,24 @@ internal class SaveDataMapping {
         JournalFields.Contains(index) && !name.EndsWith("HollowKnight", System.StringComparison.Ordinal) &&
         !name.EndsWith("FinalBoss", System.StringComparison.Ordinal);
 
+    // A character overlay from an older save is not a second world authority.
+    // Split door records are assembled by ProjectDoors after the overlay.
+    internal bool WorldOwned(ushort index) {
+        if (PlayerDataIndices.TryGetValue(index, out var field))
+            return PlayerDataVarProperties[field] is { Sync: true, SyncType: SyncType.Server };
+        if (PersistentBoolIndices.TryGetValue(index, out var item))
+            return PersistentBoolVarProperties[item] is { Sync: true, SyncType: SyncType.Server };
+        if (PersistentIntIndices.TryGetValue(index, out item))
+            return PersistentIntVarProperties[item] is { Sync: true, SyncType: SyncType.Server };
+        return GeoRockIndices.ContainsSecond(index);
+    }
+
     internal void RemoveLegacyPersonalFields(Dictionary<ushort, byte[]> data) {
         foreach (var index in JournalFields) data.Remove(index);
         foreach (var index in MixedFields) data.Remove(index);
+        // In particular Deepnest_38 was once stored with the world. A shared
+        // disappearance cannot establish which player took a fragment.
+        foreach (var index in FragmentPickups) data.Remove(index);
         // A stale world image cannot supply a fragment, ending or P5 qualification.
         data.Remove(PlayerDataIndices["royalCharmState"]);
         data.Remove(PlayerDataIndices["gotKingFragment"]);
@@ -325,6 +343,7 @@ internal class SaveDataMapping {
     };
 
     internal readonly List<ushort> EssenceGhosts = new();
+    internal readonly List<ushort> FragmentPickups = new();
     internal readonly HashSet<string> RewardScenes = new();
 
     // Only actors with z_Spirit Glade set contribute to Ghosts Alive.
@@ -488,6 +507,9 @@ internal class SaveDataMapping {
                 if (EssenceGhost(persistentBoolData)) EssenceGhosts.Add(index);
             } else if (IsPersonalReward(persistentBoolData)) {
                 RewardScenes.Add(persistentBoolData.SceneName);
+                if (persistentBoolData.Id is "Heart Piece" or "Vessel Fragment" &&
+                    PersistentBoolVarProperties[persistentBoolData] is { Sync: true, SyncType: SyncType.Player })
+                    FragmentPickups.Add(index);
             }
             var path = PersistentBoolVarProperties[persistentBoolData].PermanentActor;
             if (path != 0) PermanentActors.Add(persistentBoolData,

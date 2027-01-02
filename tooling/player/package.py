@@ -192,7 +192,7 @@ def build():
             if any(key in name.lower() for key in ('privatekey', 'private-key', 'secret', 'credentials', 'policy.json', 'pin.txt')):
                 raise ValueError('Non-source material')
             if Path(name).suffix not in ('', '.csproj', '.cs', '.props', '.json', '.png', '.dat', '.md', '.py', '.txt'):
-                if not re.fullmatch(r'HKMP/Ui/Resources/Images/signal_(rally|heal|attack|question|tip)\.svg', name):
+                if not re.fullmatch(r'SeamlessCoop/Ui/Resources/Images/signal_(rally|heal|attack|question|tip)\.svg', name):
                     raise ValueError(name)
             content = (ROOT/name).read_bytes()
             if (ROOT/name).is_symlink() or any(line.startswith(b'-----BEGIN ') and b'PRIVATE KEY' in line

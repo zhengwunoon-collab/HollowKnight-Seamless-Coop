@@ -16,6 +16,7 @@ internal class ClientUpdatePacket : UpdatePacket<ClientUpdatePacketId> {
     }
 
     private static void Stamp(Dictionary<ClientUpdatePacketId, IPacketData> data, long frame) {
+        if (data.TryGetValue(ClientUpdatePacketId.EntityUpdate, out var motion)) EntityUpdate.Stamp(motion, frame);
         if (data.TryGetValue(ClientUpdatePacketId.RoomBootstrap, out var snapshots))
             foreach (RoomBootstrap snapshot in ((RawPacketDataCollection) snapshots).DataInstances) {
                 snapshot.SourceFrame = frame;

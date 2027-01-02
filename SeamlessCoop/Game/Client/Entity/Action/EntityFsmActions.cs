@@ -1594,11 +1594,43 @@ internal static class EntityFsmActions {
             }
         }
 
+        var startingTitle = action.activate.Value && !gameObject.activeSelf &&
+                            AreaTitle.instance && gameObject == AreaTitle.instance.gameObject;
         if (action.recursive.Value) {
             SetActiveRecursively(gameObject, action.activate.Value);
         } else {
             gameObject.SetActive(action.activate.Value);
         }
+        if (startingTitle) PrimeTitle(action, gameObject);
+    }
+
+    // Area Title Control builds its localization keys on the next Update. A send
+    // tick can split the native Activate → Visited → [Display Right] → Area Event
+    // sequence. Read only adjacent authored constants. Later deliveries still run.
+    private static void PrimeTitle(ActivateGameObject start, GameObject title) {
+        var actions = start.State.Actions;
+        var i = Array.IndexOf(actions, start) + 1;
+        if (i == 0 || i + 1 >= actions.Length || actions[i++] is not SetFsmBool visited ||
+            !Flag(visited, "Visited")) return;
+        var right = actions[i] as SetFsmBool;
+        if (right != null) {
+            if (!Flag(right, "Display Right")) return;
+            i++;
+        }
+        if (i >= actions.Length || actions[i] is not SetFsmString { Enabled: true, everyFrame: false,
+                variableName: { UseVariable: false, Value: "Area Event" },
+                fsmName: { UseVariable: false, Value: "" }, setValue: { UseVariable: false } } key ||
+            string.IsNullOrEmpty(key.setValue.Value) || start.Fsm.GetOwnerDefaultTarget(key.gameObject) != title) return;
+        if (!title.TryGetComponent<PlayMakerFSM>(out var controller) || controller.FsmName != "Area Title Control") return;
+        var vars = controller.FsmVariables;
+        vars.FindFsmBool("Visited").Value = visited.setValue.Value;
+        if (right != null) vars.FindFsmBool("Display Right").Value = right.setValue.Value;
+        vars.FindFsmString("Area Event").Value = key.setValue.Value;
+
+        bool Flag(SetFsmBool flag, string name) => flag.Enabled && !flag.everyFrame &&
+            flag.variableName is { UseVariable: false } && flag.variableName.Value == name &&
+            flag.fsmName is { UseVariable: false, Value: "" } && flag.setValue is { UseVariable: false } &&
+            start.Fsm.GetOwnerDefaultTarget(flag.gameObject) == title;
     }
 
     #endregion

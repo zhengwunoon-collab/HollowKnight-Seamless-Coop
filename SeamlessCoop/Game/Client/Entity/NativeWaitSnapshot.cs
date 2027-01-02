@@ -90,6 +90,8 @@ internal sealed class NativeWaitSnapshot {
         }
     }
 
+    internal NativeWaitSample? Single => _samples.Length == 1 ? _samples[0] : null;
+
     internal bool HasPendingEvent(int slot) =>
         _samples.Any(sample => sample.ActionIndex == slot && !sample.Finished);
 
@@ -167,6 +169,10 @@ internal sealed class NativeWaitSnapshot {
         data.Waits = _samples;
     }
 
+    // A selective clock must not sample the next state's unrelated timer.
+    internal void End(PlayMakerFSM fsm, EntityHostFsmData data) =>
+        Publish(fsm, data, Array.Empty<NativeWaitSample>());
+
     // The timed action belongs to the emitter, but the position and the
     // clock must follow the same pooled child. Use the emitter's authored
     // action index in that child's clock. No extra IDs or spawn-order guess.
@@ -186,7 +192,7 @@ internal sealed class NativeWaitSnapshot {
             var elapsed = ReflectionHelper.GetField<iTween, float>(tween, "runningTime");
             Publish(fsm, data, new[] { new NativeWaitSample((ushort)_launchSlot, tween.time, elapsed, false) });
         } else if (_samples.Length != 0) {
-            Publish(fsm, data, Array.Empty<NativeWaitSample>());
+            End(fsm, data);
             _launchSlot = -1;
         }
     }

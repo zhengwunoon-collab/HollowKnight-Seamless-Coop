@@ -202,7 +202,8 @@ internal sealed partial class SessionMenu {
                     SetButtonText(_toggles[i], Label(key, state));
                 }
                 _selectionHint.text = problem ?? Label(_categories == MatchCategory.None ? "matchEmpty" :
-                    (_categories & MatchCategory.Dream) != 0 ? "matchDreamHint" : "matchBasicHint");
+                    (_categories & MatchCategory.Dream) != 0 ? "matchDreamHint" :
+                    (_categories & MatchCategory.Charms) != 0 ? "matchPersonalHint" : "matchBasicHint");
                 _preview.interactable = problem == null && _categories != MatchCategory.None;
             } else {
                 _gainsHeader.text = Label("matchFrom", SourceLabel(_source, _sourceRow));

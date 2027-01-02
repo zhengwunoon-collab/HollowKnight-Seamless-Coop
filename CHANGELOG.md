@@ -4,6 +4,46 @@
 
 These are public Windows builds. Everyone in a session should use the same version. Dates use UTC.
 
+## [v0.5.0-rc.38](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.38) · Public beta
+
+This update simplifies IP invitations, restores missed campaign access and personal pickups, and fixes several combat synchronization issues. Please update the whole party, especially before the Trial of the Fool or Nightmare King Grimm.
+
+### Invite a teammate
+
+- **Host** · Open IP Direct Connect → Create Room. Enter a nickname and keep port 26950 unless you need a different one. Select your campaign. Pause, open Teammates → Invitation, check the address and copy the invitation. Send it privately. You can still host over Steam and IP together.
+- **Guest** · Open IP Direct Connect → Join Room. Enter a nickname, paste the full invitation, check the destination and press Connect. Pasting alone will never connect you. Recent rooms do not store room codes.
+- **If paste is unavailable or a teammate uses an older build**, ask the host to send the address, connection port and room code privately. Expand manual entry on the Join screen, fill in all three fields and press Connect. Keep the code and the full invitation private.
+- With several adapters, choose a network your teammates can reach. Virtual LAN users must join the same network. For port forwarding or SakuraFrp, use UDP and paste the external host and port together on the invitation screen, for example `play.example.org:31000`. The external port can differ from the listening port. An invitation cannot establish a network route.
+
+### Teammate travel and character switching
+
+- When the host enables travel, you can travel to a running or jumping teammate if there is safe ground nearby. You can also regroup in eligible boss rooms after the campaign has cleared them.
+- Swinging at empty air or standing near enemies no longer counts as combat. Wait three seconds after taking damage while exploring. You can request travel or switch characters from a bench. Your character stands up first. Boss fights, enclosed challenges, duels and death spectating still block these actions. Carrying a Delicate Flower still prevents travel.
+- Fixed Hornet attacking behind the Teammates menu. The menu and switch shortcut use the same checks and explain why an action is unavailable.
+
+### Campaigns, fragments and personal rewards
+
+- Qualifying shared victories count towards Godhome access even when different teammates defeat different Warrior Dreams. For older campaigns, have the host load the save, rejoin and check the door. Journal kills, achievements and Essence remain personal. Pantheon Five still requires your own Void Heart.
+- A stale personal record can no longer hide campaign victories such as Broken Vessel. Lost Kin remains a separate Dream encounter.
+- Fixed interrupted Mask Shard and Vessel Fragment pickups being recorded too early in some cases. Return to the original location if an earlier save on the same branch can confirm the interruption. Progress matching uses eligible sources. Missing capacity alone does not grant a reward. Keep your campaign and backups. No restart from scratch or manual save editing is required.
+- Once enough grubs have been rescued, visit Grubfather yourself for an eligible Mask Shard, Grubsong or Grubberfly’s Elegy. After a successful flower delivery, check the Grey Mourner’s home. Visit Grimm’s tent for Grimmchild while the quest permits. Buy your own Fragile Charms and pay Divine for upgrades.
+- Fixed Jiji sometimes failing to summon your Shade after you gave away Geo. Rejoin and check the Shade marker and your remaining Rancid Eggs. If the Shade is already in Jiji’s room, recover it there. A Shade recovered with a teammate’s help will stay gone.
+
+### Combat, spectating and connections
+
+- Reduced enemy snapbacks from out-of-order positions and buildup of stale positions when Steam temporarily refuses sends. Attacks, damage, room changes and saves retain their delivery guarantees. These changes were tested under controlled local network conditions. Routing, packet loss and frame stalls can still affect Steam play between different PCs.
+- Fixed Garpedes appearing early, missing their wave or snapping back to the entrance when control of the Trial of the Fool changes hands.
+- Late arrivals now see the flames from Nightmare King Grimm’s dashes and take damage on contact. Fixed the same Fire Bat hit costing one player a mask and another two. An older client controlling the fight may still omit the trail.
+- Fixed dead spectators being picked to take over combat simulation, downed bodies waking enemies, and a black screen when rejoining after a Dream Boss wipe while away. Cross-room views show more independent projectiles but may still miss details in complex rooms.
+- Fixed occasional placeholder text during boss introductions. When switching to Hornet, a conflicting tool shortcut now yields to movement bound to L. Switch characters again after changing bindings in game.
+- Connection messages distinguish invalid invitations from interruptions during admission. If combat stalls or teammates disappear, both players should export diagnostics immediately and note the room and who entered first. Export again after a disconnect. For missing fragments, both players should export while connected after a normal room change.
+
+### Installation and updates
+
+Back up your co-op saves first. On GitHub rc.37, use **Seamless Co-op → Mod updates → Download update → Quit and install** from the title screen. Close the game before a manual install. GitHub Windows builds retain signed updates for the core and enabled Hornet components. First-time Hornet setup requires the full Setup installer and a local Silksong installation. Regular Knights do not need Silksong.
+
+Campaign format, boss health scaling and personal Void Heart requirements are unchanged. Thanks to Jakob Hellermann and the contributors to [Hornet in Hallownest](https://github.com/jakobhellermann/hkmod-HornetInHallownest). Licenses and third-party notices are included.
+
 ## [v0.5.0-rc.37](https://github.com/zhengwunoon-collab/HollowKnight-Seamless-Coop/releases/tag/v0.5.0-rc.37) · Public beta
 
 ### Keep playing when the host is away

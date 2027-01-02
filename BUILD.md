@@ -1,6 +1,6 @@
-# Building Public Beta 0.5.0-rc.37
+# Building Public Beta 0.5.0-rc.38
 
-This source snapshot by NOON is for the rc.37 public beta. It contains the modified HKMP client and embedded host, SSMP adaptations, installer, updater and diagnostic sources, lockfiles, signal artwork, build inputs and third-party notices. You can build the mod from this checkout without original Git history or a signing key.
+This source snapshot by NOON is for the rc.38 public beta. It contains the modified HKMP client and embedded host, SSMP adaptations, installer, updater and diagnostic sources, lockfiles, signal artwork, build inputs and third-party notices. You can build the mod from this checkout without original Git history or a signing key.
 
 ## Mod and embedded host
 
@@ -31,7 +31,7 @@ For testing, close the game, retain the original module and substitute your buil
 
 ## Optional Windows tools
 
-The full packaging pipeline in [package.py](tooling/player/package.py) expects local verification reports. The public helper uses its compiler function and the [rc.37 Setup manifest](tooling/player/rc37-plan.json). Obtain the independent Setup ZIP from this release, verify its SHA-256, and extract it outside the checkout. Use Python 3.12 and the .NET Framework 4.7.2 reference assemblies (the 1.0.3 Microsoft.NETFramework.ReferenceAssemblies.net472 NuGet package, under `build/.NETFramework/v4.7.2`). Provide the directory containing `dotnet.exe` and the reference directory containing `mscorlib.dll`.
+The full packaging pipeline in [package.py](tooling/player/package.py) expects local verification reports. The public helper uses its compiler function and the [rc.38 Setup manifest](tooling/player/rc38-plan.json). Obtain the independent Setup ZIP from this release, verify its SHA-256, and extract it outside the checkout. Use Python 3.12 and the .NET Framework 4.7.2 reference assemblies (the 1.0.3 Microsoft.NETFramework.ReferenceAssemblies.net472 NuGet package, under `build/.NETFramework/v4.7.2`). Provide the directory containing `dotnet.exe` and the reference directory containing `mscorlib.dll`.
 
 ```powershell
 python tooling/player/build_public.py "X:\extracted-setup" "X:\dotnet" "X:\net472-reference-directory" "X:\new-output"

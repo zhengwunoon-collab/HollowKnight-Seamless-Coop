@@ -31,6 +31,7 @@ internal class PauseManager : IPauseManager {
     public void RegisterHooks() {
         On.GameManager.SetPausedState += GameManagerOnSetPausedState;
 
+        On.HeroController.TakeDamage += AfterImpact;
         On.HeroController.Pause += HeroControllerOnPause;
         On.HeroController.FixedUpdate += HeroControllerOnFixedUpdate;
         On.TransitionPoint.TryDoTransition += TransitionPointOnTryDoTransition;
@@ -45,6 +46,7 @@ internal class PauseManager : IPauseManager {
     public void DeregisterHooks() {
         On.GameManager.SetPausedState -= GameManagerOnSetPausedState;
 
+        On.HeroController.TakeDamage -= AfterImpact;
         On.HeroController.Pause -= HeroControllerOnPause;
         On.HeroController.FixedUpdate -= HeroControllerOnFixedUpdate;
         On.TransitionPoint.TryDoTransition -= TransitionPointOnTryDoTransition;
@@ -99,6 +101,16 @@ internal class PauseManager : IPauseManager {
         }
 
         orig(self, obj);
+    }
+
+    private void AfterImpact(On.HeroController.orig_TakeDamage orig, HeroController hero, GameObject source,
+        GlobalEnums.CollisionSide side, int damage, int hazard) {
+        var data = PlayerData.instance;
+        var health = data.health + data.healthBlue;
+        orig(hero, source, side, damage, hazard);
+        if (_netClient.IsConnected && hero == HeroController.UnsafeInstance && !PlayableHero.Body &&
+            damage > 0 && data.health + data.healthBlue < health)
+            Entity.KnightCombat.Instance.Damaged();
     }
 
     private void HeroControllerOnPause(On.HeroController.orig_Pause orig, HeroController self) {

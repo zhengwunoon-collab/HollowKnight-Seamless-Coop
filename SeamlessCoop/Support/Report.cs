@@ -18,6 +18,7 @@ internal sealed class LiveStatus {
     internal string Version { get; set; }
     internal string Api { get; set; }
     internal string Route { get; set; }
+    internal string Progress { get; set; }
     internal bool Connected { get; set; }
     internal bool Steam { get; set; }
     internal bool Encounter { get; set; }
@@ -217,6 +218,7 @@ internal sealed class Report {
             output.AppendLine("scene=" + LogEvidence.Scene(live.Scene) + " encounter=" + live.Encounter +
                 " frame-ms=" + live.Frame + " recent-peak-ms=" + live.WorstFrame);
             if (live.Connected) {
+                if (live.Progress is { Length: > 0 and <= 3072 }) output.AppendLine(live.Progress);
                 report.Ping = live.Ping;
                 report.Route = live.Steam ? live.Route is "relay" or "direct" or "local" ? live.Route : "unknown" : "udp";
                 output.AppendLine("transport=" + (live.Steam ? "steam" : "udp") + " route=" + report.Route +

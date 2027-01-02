@@ -110,6 +110,63 @@ internal sealed class MatchProgress {
     private static bool PersonalQuest(PersistentItemKey key) =>
         key.SceneName is "Room_Mansion" or "Crossroads_38" or "Abyss_04" or "Room_Bretta";
 
+    private static ushort[] FragmentSources(string item, string[] fields) =>
+        Map.FragmentPickups.Where(i => Map.PersistentBoolIndices[i].Id == item)
+            .Concat(fields.Select(Id)).OrderBy(i => i).ToArray();
+
+    private static int FragmentCount(Dictionary<ushort, byte[]> data, string cap, int initial, int step,
+        string pieces, int unit, int max) {
+        if (data.TryGetValue(Id(cap), out var capacity) && capacity.Length != sizeof(int) ||
+            data.TryGetValue(Id(pieces), out var partial) && partial.Length != sizeof(int)) return -1;
+        var value = Number(data, cap, initial);
+        var rest = Number(data, pieces);
+        if (value < initial || value > initial + max / unit * step || (value - initial) % step != 0 ||
+            rest < 0 || rest >= unit) return -1;
+        var count = (value - initial) / step * unit + rest;
+        return count <= max ? count : -1;
+    }
+
+    internal static IEnumerable<ushort> FragmentReceipts(bool mask) =>
+        (mask ? FragmentSources("Heart Piece", Masks) : FragmentSources("Vessel Fragment", Vessels))
+            .Append(Id(mask ? "dreamReward7" : "dreamReward5"));
+
+    internal static (int Count, int Recorded) FragmentTally(Dictionary<ushort, byte[]> personal, bool mask) {
+        var count = mask ? FragmentCount(personal, "maxHealthBase", 5, 1, "heartPieces", 4, 16)
+            : FragmentCount(personal, "MPReserveMax", 0, 33, "vesselFragments", 3, 9);
+        return (count, FragmentReceipts(mask).Count(i => ServerSaveData.IsSet(personal, i)));
+    }
+
+    // Only an independently collected field object can be reopened. A purchase,
+    // dialogue cursor, differing capacity or ambiguous history cannot authorize it.
+    internal static PersistentItemKey InterruptedPickup(Dictionary<ushort, byte[]> now,
+        Dictionary<ushort, byte[]> before, bool mask) {
+        var (count, receipts) = FragmentTally(now, mask);
+        if (count < 0 || receipts != count + 1 || FragmentTally(before, mask) != (count, count) ||
+            ServerSaveData.IsSet(now, Id(mask ? "heartPieceMax" : "vesselFragmentMax"))) return null;
+        foreach (var field in mask ? new[] { "maxHealthBase", "heartPieces" } : new[] { "MPReserveMax", "vesselFragments" }) {
+            if (!now.ContainsKey(Id(field)) || !before.ContainsKey(Id(field))) return null;
+        }
+        PersistentItemKey found = null;
+        foreach (var index in FragmentReceipts(mask)) {
+            if (ServerSaveData.IsSet(now, index) == ServerSaveData.IsSet(before, index)) continue;
+            if (found != null || !ServerSaveData.IsSet(now, index) ||
+                !Map.PersistentBoolIndices.TryGetValue(index, out found)) return null;
+        }
+        return found;
+    }
+
+    internal static bool CanRestoreMaskPiece(Dictionary<ushort, byte[]> personal) {
+        var (count, recorded) = FragmentTally(personal, true);
+        return count is >= 0 and < 16 && !ServerSaveData.IsSet(personal, Id("heartPieceMax")) && recorded == count;
+    }
+
+    internal static bool CanRestoreMansionPiece(Dictionary<ushort, byte[]> snapshot) =>
+        snapshot.TryGetValue(Map.ClosedFlower, out var closed) && closed is [1, 0, 0, 0] &&
+        ServerSaveData.IsSet(snapshot, Id("xunFlowerGiven")) && !ServerSaveData.IsSet(snapshot, Id("xunRewardGiven")) &&
+        !ServerSaveData.IsSet(snapshot, Map.PersistentBoolIndices[new PersistentItemKey {
+            SceneName = "Room_Mansion", Id = "Heart Piece"
+        }]) && CanRestoreMaskPiece(snapshot);
+
     // The published total includes the recipient's existing pickups. The last
     // disk image may still predate them. Carry just those field receipts into
     // the checkpoint (never the network offer). Prices and quest milestones
@@ -449,18 +506,11 @@ internal sealed class MatchProgress {
 
         void Fragments(string item, string cap, int initial, int step, string pieces, int unit, int max,
             string full, int category, string seer, string[] fields) {
-            int Count(Dictionary<ushort, byte[]> data) {
-                var value = Number(data, cap, initial) - initial;
-                var rest = Number(data, pieces);
-                return value < 0 || value % step != 0 || rest < 0 || rest >= unit ? -1 : value / step * unit + rest;
-            }
             if (!Include(MatchCategory.Health)) return;
-            var mine = Count(guest);
-            var target = Count(host);
-            if (mine < 0 || target <= mine || target > max || Has(full)) return;
-            var sources = Map.PersistentBoolVarProperties.Where(p => p.Key.Id == item &&
-                    p.Value.Sync && p.Value.SyncType == SaveDataMapping.SyncType.Player)
-                .Select(p => Map.PersistentBoolIndices.GetByFirst(p.Key)).Concat(fields.Select(Id)).OrderBy(i => i).ToArray();
+            var mine = FragmentCount(guest, cap, initial, step, pieces, unit, max);
+            var target = FragmentCount(host, cap, initial, step, pieces, unit, max);
+            if (mine < 0 || target <= mine || Has(full)) return;
+            var sources = FragmentSources(item, fields);
             // Unknown guest provenance could overlap any candidate. Never infer a
             // receipt from an aggregate or award more than the confirmed gap.
             // The Seer's personal reward accounts for one unit but is never

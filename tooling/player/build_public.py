@@ -18,7 +18,7 @@ def main():
     package.OUT = options.output.resolve()
     package.FILES = package.OUT
     source = options.setup.resolve()
-    manifest = (package.HERE / "rc37-plan.json").read_bytes()
+    manifest = (package.HERE / "rc38-plan.json").read_bytes()
     plan = json.loads(manifest)
     for name, digest in plan["files"].items():
         item = (source / name).resolve()

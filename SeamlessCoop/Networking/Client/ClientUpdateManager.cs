@@ -612,6 +612,22 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
         }
     }
 
+    // As for respawn, the receiver holds ServerSaveLock across this v25 collection.
+    // The UI may expose a transient 4/3 and may reset it before raising the cap.
+    internal bool TrySetFragment(ushort source, bool mask, int previousCap, int previousRest, int cap, int rest) {
+        var unit = mask ? 4 : 3;
+        if (previousRest < 0 || previousRest >= unit || rest != (previousRest + 1) % unit ||
+            cap != previousCap + (rest != 0 ? 0 : mask ? 1 : 33)) return false;
+        var fields = SaveDataMapping.Instance.PlayerDataIndices;
+        lock (Lock) {
+            SetSaveUpdate(source, [1]);
+            if (cap != previousCap)
+                SetSaveUpdate(fields[mask ? "maxHealthBase" : "MPReserveMax"], System.BitConverter.GetBytes(cap));
+            SetSaveUpdate(fields[mask ? "heartPieces" : "vesselFragments"], System.BitConverter.GetBytes(rest));
+        }
+        return true;
+    }
+
     // The sender can rotate CurrentUpdatePacket between two SetSaveUpdate
     // calls. Keep one native checkpoint together, using the same v25 fields.
     internal void SetRespawn(string scene, string marker, int type, byte zone) {

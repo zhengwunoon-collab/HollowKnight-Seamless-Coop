@@ -127,10 +127,12 @@ internal sealed class SteamSession : IDisposable {
             return;
         }
 
-        Timing?.Frame();
+        var timing = Timing;
+        timing?.Frame();
         Server?.ReapDepartures();
         Client?.Poll();
-        for (var i = 0; i < SteamFrame.BatchSize && Client != null; i++) {
+        int received = 0;
+        for (; received < SteamFrame.BatchSize && Client != null; received++) {
             var length = _platform.Receive(_buffer, out var peer);
             if (length < 0) break;
             if (length == 0) {
@@ -146,6 +148,7 @@ internal sealed class SteamSession : IDisposable {
             if (Hosting) Server.Receive(peer, _buffer, length);
             else Client.Receive(peer, _buffer, length);
         }
+        timing?.Pumped(received);
     }
 
     internal void Close() {
