@@ -33,7 +33,7 @@ Play the original **Hollow Knight** with up to six Knights. Split up to explore,
 
 **Windows** · Each player needs Steam Hollow Knight 1.5.12620, Windows x64, .NET Framework 4.7.2 or newer and the same mod version.
 
-**rc.37** introduces campaign copies and an optional playable Hornet component. [Read the changes](CHANGELOG.md)
+**rc.38** adds Direct IP invitations, improves teammate travel and character switching, and fixes missed Godhome access, personal pickups and combat sync. Please update the whole party. [Changes and recovery steps for older campaigns](CHANGELOG.md)
 
 ## Install or update
 
@@ -41,7 +41,7 @@ Play the original **Hollow Knight** with up to six Knights. Split up to explore,
 
 **Playing as Hornet for the first time?** Install Silksong locally, remove any standalone Hornet in Hallownest installation, then select Hornet in the full Windows Setup above. The updater will keep the installed component current. Friends playing as the Knight can join without Silksong.
 
-**Updating the core from GitHub rc.36, rc.35 or rc.30?** At the title screen, open **Seamless Co-op → Mod updates → Download update**, then **Quit and install**. No save needs to be loaded. Back up your profiles first and update the whole group.
+**Updating GitHub rc.37, rc.36, rc.35 or rc.30?** Back up your profiles. On the title screen, choose **Seamless Co-op → Mod updates → Download update → Quit and install**. You can update without loading a save. Installed Hornet components are preserved.
 
 **Played a private build with the same version number?** Download the full ZIP above, run `Setup.exe` and choose **Update** in the same game folder.
 
@@ -73,8 +73,8 @@ By default, once the title screen is idle, the mod checks GitHub's public Releas
 
 - **Host** — Select **Seamless Co-op → Host via Steam → Host privately · Invite only**. Create or continue a Co-op Save. In game, use **Pause → Teammates → Invite via Steam**.
 - **Guest** — Accept the Steam invite, then select **Review Steam invitation → Accept invitation** in the co-op menu. Use distinct nicknames. A reopened session needs a fresh invite.
-- **Direct IP** — The host can use **IP connection** and share the address, port and game code privately. Find the code in **Pause → Teammates**. Never post it in an issue.
-- **Regroup** — The host can enable **Teammate teleport** in the mod settings. It starts off and is saved per campaign. Choose **Pause → Teammates → Warp** to join a teammate, even in an unvisited room. Both Knights must be safe, grounded and out of combat in supported rooms. You cannot warp while carrying an intact Delicate Flower.
+- **Direct IP**. The host selects **Create Room**. In game, open **Pause → Teammates → Invitation**, check the address and send the copied invitation privately. Teammates select **Join Room → Paste Invitation**, check the destination and choose **Connect**. Manual entry accepts the host address, port and room code.
+- **Regroup**. The host can enable **Teammate teleport** per campaign. It starts off. Choose **Pause → Teammates → Warp** in eligible areas. Your teammate can be running or jumping if there is safe ground nearby. Wait three seconds after taking damage to travel or switch characters. Encounters, duels and death spectating still block both actions. Carrying an intact Delicate Flower prevents travel.
 - **Find your Knight** — Enable **Personal settings → Mark my Knight** for a small gold arrow that only you see.
 - **Signals** — Press 1 to rally, 2 to request healing, 3 to attack or 4 for a question mark. On a controller hold L3 and flick the right stick up, left, right or down respectively. Center it between signals. Remap or mute them in **Personal settings → Signals**. Signals from other rooms point toward the sender when a direction is available, even without a map or Compass.
 - **Teammates** — Inspect gear, give Geo or spectate. Your Knight can still take damage while you watch. Friendly knockback and voluntary matches are optional. Match health and Soul are temporary. Enemies and hazards still hurt.

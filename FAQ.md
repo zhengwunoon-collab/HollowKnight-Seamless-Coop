@@ -58,9 +58,9 @@ Ask the host to enable **Allow skins** and teammates to enable **Teammate skins*
 ## How do we connect with Radmin VPN?
 
 1. The host creates a Radmin VPN network. Teammates join with the network name and password.
-2. Everyone selects **Seamless Co-op → IP connection** in the game.
-3. **Host**, enter only your name and port (e.g. `26950`) and select **Host via IP**. Load a save, then copy the 8-character code from **Pause → Teammates → Game code**. Send it privately to teammates with your Radmin IP and port.
-4. **Teammates**, enter your name, the host's Radmin IP, the same port and the game code. Select **Connect**.
+2. Everyone opens **Seamless Co-op → IP Direct Connect**.
+3. **Host**. Select **Create Room**, enter a nickname and check the port (default `26950`). Once in game, open **Pause → Teammates → Invitation → Cycle adapters**. Choose your Radmin address, select **Copy Invitation** and share it privately.
+4. **Teammates**. Choose **Join Room**, enter your nickname and select **Paste Invitation**. Check the destination and choose **Connect**. If pasting fails, select **Enter manually** and use the host’s Radmin address, port and room code.
 
 ## What if only teammates and bosses stutter on Steam?
 
