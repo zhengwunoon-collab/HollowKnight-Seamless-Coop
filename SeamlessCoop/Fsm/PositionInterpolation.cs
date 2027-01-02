@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Hkmp.Networking.Transport;
 using UnityEngine;
 
 namespace Hkmp.Fsm;
@@ -12,8 +13,9 @@ internal sealed class PositionInterpolation : MonoBehaviour {
     private Vector3 _shown;
     private float _last;
     private bool _drawing, _enemy;
+    private SteamTiming _timing;
 
-    public void SetNewPosition(Vector3 newPosition, bool smooth, bool enemy = false) {
+    public void SetNewPosition(Vector3 newPosition, bool smooth, bool enemy = false, SteamTiming timing = null) {
         var body = transform;
         if (smooth && isActiveAndEnabled && (body.localPosition - newPosition).sqrMagnitude < 16f) {
             if (!_drawing) {
@@ -23,6 +25,7 @@ internal sealed class PositionInterpolation : MonoBehaviour {
                 Active.Add(this);
             }
             _last = Time.unscaledTime;
+            _timing = timing;
         } else StopDrawing();
         body.localPosition = newPosition;
     }
@@ -32,6 +35,7 @@ internal sealed class PositionInterpolation : MonoBehaviour {
     private void StopDrawing() {
         if (!_drawing) return;
         _drawing = false;
+        _timing = null;
         Active.Remove(this);
     }
 
@@ -60,6 +64,7 @@ internal sealed class PositionInterpolation : MonoBehaviour {
             offset.z = 0;
             restore.Add((body, at));
             body.position = proxy._shown = at + offset;
+            proxy._timing?.Drawn(offset.magnitude);
         }
     }
 }

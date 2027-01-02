@@ -241,6 +241,7 @@ internal sealed partial class BossSpectator {
         GameObject prefab, Transform parent, Vector3 position, Quaternion rotation) {
         var instance = orig(prefab, parent, position, rotation);
         ObservationClient.Instance?.Partners.Pets.OnPoolSpawn(prefab, instance);
+        ObservationClient.Instance?.TrackShot(instance);
         if (_trackingTrail && instance) _effects.Add(instance);
         return instance;
     }
@@ -891,6 +892,7 @@ internal sealed partial class BossSpectator {
 
     internal ClientPlayerData Watching { get; private set; }
     internal bool ShowingSpectatorControls => _spectatorHud.Visible;
+    internal bool Resolved => _confirmedVictory == (_arena()?.AttemptLease ?? RetryLease) && !LocalParticipation;
     // Includes the interval before the roster arrives and the death handoff even with no HUD.
     internal bool LocalParticipation => _client.UpdateManager.Admitted || _carryingDeath;
     private CameraTarget _view;

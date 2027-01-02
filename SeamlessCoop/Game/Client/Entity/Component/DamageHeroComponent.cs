@@ -83,6 +83,9 @@ internal class DamageHeroComponent : EntityComponent {
 
     /// <inheritdoc />
     public override void InitializeHost() {
+        // A pooled child can already be in Fire by the first sample. Publish
+        // its native value even if it has not changed since registration.
+        if (_damageHero.Host.gameObject != GameObject.Host) _lastDamageDealt = -1;
     }
 
     /// <inheritdoc />

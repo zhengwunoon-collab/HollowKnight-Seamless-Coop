@@ -264,6 +264,26 @@ internal partial class SaveManager {
                 entry.Actor == owner.name && entry.Key.SceneName == owner.scene.name)
             : null;
         var publish = grant != null && !PlayerData.instance.GetBool(field);
+        if (_netClient.IsConnected && owner && action.value.Value && !AwaitingAdmission &&
+            field is "heartPieceCollected" or "vesselFragmentCollected" or "dreamReward5" or "dreamReward7") {
+            ushort? index = null;
+            if (owner.scene.name == "RestingGrounds_07" && owner.name == "Dream Moth" &&
+                field is "dreamReward5" or "dreamReward7" && !PlayerData.instance.GetBoolInternal(field))
+                index = SaveDataMapping.PlayerDataIndices[field];
+            else if (action.State?.Name == "Get" && action.Fsm.Name is "Heart Container Control" or "Vessel Fragment Control") {
+                var item = new PersistentItemKey { SceneName = owner.scene.name, Id = owner.name };
+                if (item.SceneName == "Cliffs_03" && item.Id == "Vessel Fragment Stagnest (1)")
+                    index = SaveDataMapping.PlayerDataIndices["vesselFragStagNest"];
+                else if (SaveDataMapping.PersistentBoolIndices.TryGetValue(item, out var id) &&
+                         SaveDataMapping.FragmentPickups.Contains(id)) index = id;
+            }
+            if (index is { } source) {
+                var mask = field is "heartPieceCollected" or "dreamReward7";
+                var pd = PlayerData.instance;
+                _fragment = (source, mask, mask ? pd.maxHealthBase : pd.MPReserveMax,
+                    mask ? pd.heartPieces : pd.vesselFragments);
+            }
+        }
         orig(action);
         if (_netClient.IsConnected && owner && action.value.Value && _entityManager.Shades.Purchase.MixedQuests) {
             if (owner.scene.name == BossRoster.Tent && field == GrimmchildGift.GotCharm &&
@@ -304,6 +324,27 @@ internal partial class SaveManager {
         }
         if (publish && PlayerData.instance.GetBool(field)) {
             _netClient.UpdateManager.SetSaveUpdate(SaveDataMapping.PersistentBoolIndices[grant.Key], [1]);
+        }
+    }
+
+    // Native Get consumes Activated before Wait. The Seer similarly writes a
+    // dialogue cursor before the gift. Do not send that half of a pickup alone.
+    private (ushort Source, bool Mask, int Cap, int Pieces)? _fragment;
+
+    private void PublishFragment(PlayerData pd) {
+        if (_fragment is not { } item || !_netClient.IsConnected) return;
+        var cap = item.Mask ? pd.maxHealthBase : pd.MPReserveMax;
+        var rest = item.Mask ? pd.heartPieces : pd.vesselFragments;
+        if (!_netClient.UpdateManager.TrySetFragment(item.Source, item.Mask, item.Cap, item.Pieces, cap, rest)) return;
+        _fragment = null;
+        if (SaveDataMapping.PlayerDataIndices.TryGetValue(item.Source, out var field))
+            _lastPlayerData.SetBoolInternal(field, true);
+        if (item.Mask) {
+            _lastPlayerData.maxHealthBase = cap;
+            _lastPlayerData.heartPieces = rest;
+        } else {
+            _lastPlayerData.MPReserveMax = cap;
+            _lastPlayerData.vesselFragments = rest;
         }
     }
 
@@ -416,9 +457,13 @@ internal partial class SaveManager {
     /// </summary>
     private bool _closedFlower;
 
-    internal void ResetLastPlayerData() {
+    internal void ResetLastPlayerData(Dictionary<ushort, byte[]> snapshot) {
         _watchCloak = false;
-        _closedFlower = false;
+        _fragment = null;
+        // Include a late member who now hosts a copied campaign. The owner
+        // loads the native save instead of applying the guest overlay below.
+        _closedFlower = snapshot?.ContainsKey(SaveDataMapping.ClosedFlower) == true;
+        _saveChanges.MansionPiece = _closedFlower && Server.MatchProgress.CanRestoreMansionPiece(snapshot);
         _bsdCompHashes.Clear();
         _bsCompHashes.Clear();
         var pd = PlayerData.instance;
@@ -484,7 +529,11 @@ internal partial class SaveManager {
             // Spectators retain the native dead state until the accepted revival.
             foreach (var reward in _pendingRewards) {
                 if (ServerSaveData.IsCampaignStatue(reward)) {
-                    if (!pd.unlockedBossScenes.Contains(reward)) pd.unlockedBossScenes.Add(reward);
+                    if (!pd.unlockedBossScenes.Contains(reward)) {
+                        pd.unlockedBossScenes.Add(reward);
+                        if (SceneUtil.GetCurrentSceneName() is "GG_Atrium" or "GG_Workshop")
+                            _saveChanges.QueueStoryPresentation(reward);
+                    }
                 } else {
                     ApplyNpcGrant(reward);
                 }
@@ -514,7 +563,10 @@ internal partial class SaveManager {
             _pendingQuestFlags.Clear();
         }
 
-        if (!AwaitingAdmission) _pollSimpleFields(pd, _lastPlayerData);
+        if (!AwaitingAdmission) {
+            if (_fragment.HasValue) PublishFragment(pd);
+            _pollSimpleFields(pd, _lastPlayerData);
+        }
     }
 
     private void CheckSimpleField(PlayerData pd, FieldInfo field) {
@@ -524,6 +576,10 @@ internal partial class SaveManager {
         if (currentValue.Equals(lastValue)) {
             return;
         }
+
+        if (_fragment is { } item && (SaveDataMapping.PlayerDataIndices[field.Name] == item.Source ||
+            (item.Mask ? field.Name is "maxHealthBase" or "heartPieces" or "heartPieceMax"
+                       : field.Name is "MPReserveMax" or "vesselFragments" or "vesselFragmentMax"))) return;
 
         // Native room-entry FSMs can set a world flag before the room
         // elects its simulator. Consuming that edge here makes the normal
@@ -570,6 +626,7 @@ internal partial class SaveManager {
     /// <param name="oldScene">The old scene.</param>
     /// <param name="newScene">The new scene.</param>
     private void OnSceneChanged(Scene oldScene, Scene newScene) {
+        _fragment = null;
         _rematch = _netClient.UpdateManager.BossRetry ? newScene.name switch {
             BossRoster.White => (nameof(PlayerData.whiteDefenderDefeats), PlayerData.instance.whiteDefenderDefeats),
             BossRoster.Prince => (nameof(PlayerData.greyPrinceDefeats), PlayerData.instance.greyPrinceDefeats),
@@ -989,6 +1046,7 @@ internal partial class SaveManager {
                     continue;
                 }
 
+                if (_fragment?.Source == index) continue;
                 Logger.Info($"Sending persistent bool ({itemData.Id}, {itemData.SceneName}) as save update");
 
                 _netClient.UpdateManager.SetSaveUpdate(
@@ -1260,8 +1318,15 @@ internal partial class SaveManager {
             return;
         }
 
+        if (index == SaveDataMapping.PlayerDataIndices[ServerSaveData.BossSceneList]) {
+            // A newer local unlock may still be unsent. This live access
+            // notification must not replace it with an older full snapshot.
+            foreach (var name in ServerSaveData.BossScenes(value))
+                if (ServerSaveData.IsCampaignStatue(name)) _pendingRewards.Add(name);
+            return;
+        }
         UpdateSaveWithData(index, value, live: true);
-        if (value is [1] && ServerSaveData.StatueFor(index) is { } statue) _pendingRewards.Add(statue);
+        if (ServerSaveData.StatueFor(index, value) is { } statue) _pendingRewards.Add(statue);
     }
 
     /// <summary>
@@ -1286,6 +1351,10 @@ internal partial class SaveManager {
             UpdateSaveWithData(index, value);
         }
         var pd = PlayerData.instance;
+        // A legacy v25 host may send the shared victory but no BossScene
+        // name. Merge after the personal list, before native door activation.
+        foreach (var name in ServerSaveData.CampaignStatues(currentSave.SaveData))
+            if (!pd.unlockedBossScenes.Contains(name)) pd.unlockedBossScenes.Add(name);
         // Also covers a native host image or reconnect before a campaign reload.
         if (!pd.hasMap && Server.MatchProgress.HasRegion(pd.GetBoolInternal)) pd.hasMap = true;
         if (IsHostingServer) ServerSaveData.RetrySeerRewards(pd.GetBoolInternal, name => pd.SetBoolInternal(name, false));
@@ -1372,7 +1441,12 @@ internal partial class SaveManager {
     /// due to a missing implementation.</exception>
     private void UpdateSaveWithData(ushort index, byte[] encodedValue, bool live = false, bool approvedMatch = false) {
         if (index == SaveDataMapping.ClosedFlower) {
-            _closedFlower = true;
+            // First-room admission can cross the world delivery after the
+            // preview. Only the server's new-member boundary sends this live.
+            if (live && !_closedFlower && encodedValue is [1, 0, 0, 0]) {
+                _closedFlower = true;
+                _saveChanges.MansionPiece = true;
+            }
             return;
         }
         if (index == GeoGift.Index || index == GeoGift.ReceiptIndex) return;
@@ -1531,12 +1605,12 @@ internal partial class SaveManager {
         } else if (SaveDataMapping.PersistentBoolIndices.TryGetValue(index, out itemData)) {
             // As with the Grimm audience, an older committed disappearance
             // can predate the host's local image. Never re-open a native claim.
-            // ProjectGrubCharms restores only the released shiny, never the
-            // pickup itself. The host also needs these two bits on bootstrap.
+            // ProjectGrubRewards restores only the released pickup controller.
+            // Never grant the item itself or replay a payout at bootstrap.
             if (itemData != SaveDataMapping.GrimmAudience &&
                 !(encodedValue is [1] && (SaveDataMapping.Instance.EssenceGhosts.Contains(index) ||
                     SaveDataMapping.IsMaggot(itemData) ||
-                    (!live && itemData.SceneName == "Crossroads_38" && itemData.Id is "Reward 10" or "Reward 46"))) &&
+                    (!live && itemData.SceneName == "Crossroads_38" && itemData.Id is "Reward 5" or "Reward 10" or "Reward 46"))) &&
                 CheckPlayerSpecificHosting(SaveDataMapping.PersistentBoolVarProperties, itemData)) {
                 return;
             }

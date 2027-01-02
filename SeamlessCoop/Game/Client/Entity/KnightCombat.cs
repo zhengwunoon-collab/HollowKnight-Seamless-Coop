@@ -133,6 +133,7 @@ internal sealed partial class KnightCombat {
     internal void Receive(Observation packet) => _packets.Enqueue(packet);
 
     internal void Detach() {
+        ClearTravelSession();
         Login = 0;
         LeaveRoom();
     }
@@ -170,6 +171,7 @@ internal sealed partial class KnightCombat {
             _id = manager.LocalPeer;
             _generation++;
         }
+        _travelRoom = manager;
         _peers = players;
         var pd = PlayerData.instance;
         if (pd == null) return;
@@ -177,7 +179,7 @@ internal sealed partial class KnightCombat {
         if (Playing || KnightContacts.CanChallenge()) flags |= Condition.Ready;
         if (!Eliminated && KnightContacts.Eligible(Playing)) flags |= Condition.Touch;
         if (manager.Arena is { Fighting: true } arena && arena.Participates(null) ||
-            manager.Boss.Participant(_id, _visit)) flags |= Condition.Encounter;
+            manager.Boss.Participant(_id, _visit) && !manager.Boss.Resolved) flags |= Condition.Encounter;
         if (KnightContacts.Interrupted() || manager.StorySeat?.Sitting == true) {
             flags &= ~(Condition.Ready | Condition.Touch);
             flags |= Condition.Interrupted;
@@ -186,8 +188,14 @@ internal sealed partial class KnightCombat {
         // Joni retains one hidden white mask. Never heal that placeholder.
         if (pd.GetBool(nameof(PlayerData.equippedCharm_27))) flags |= Condition.Joni;
         if (pd.GetBool(nameof(PlayerData.equippedCharm_34))) flags |= Condition.DeepFocus;
-        var real = Mathf.Clamp(pd.health + pd.healthBlue, 0, 255);
-        var blue = Mathf.Clamp(pd.healthBlue, 0, real);
+        var vitals = PlayableHero.Vitals(pd);
+        // Do not mark a seated or alternate actor ready for a duel. The travel
+        // handshake independently verifies their live controller on each end.
+        if ((PlayableHero.Body || pd.atBench && manager.Seat.CanStand) &&
+            manager.StorySeat?.Sitting != true && manager.Boss.Watching == null)
+            flags |= Condition.TravelOnly;
+        var real = Mathf.Clamp(vitals.Health + vitals.Blue, 0, 255);
+        var blue = Mathf.Clamp(vitals.Blue, 0, real);
         var now = Time.unscaledTime;
         var changed = flags != _flags;
         if (changed) _generation++;

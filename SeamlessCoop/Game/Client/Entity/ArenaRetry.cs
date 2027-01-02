@@ -94,8 +94,15 @@ internal sealed class ArenaRetry {
     private void Capture(Transform root, bool wave) {
         var template = Object.Instantiate(root.gameObject, _storage.transform, false);
         template.name = root.name;
-        // Scene capture runs between AwakenChildren.Awake and Start. Keep the authored
-        // states in the dormant template so the next Awake does not adopt the warm-up.
+        RestoreWakeTargets(root, template);
+        _sources.Add(new Source { Root = root, Parent = root.parent, Template = template.transform,
+            Originals = root.GetComponentsInChildren<Transform>(true), Wave = wave });
+    }
+
+    // Both the trial puppet and the retry template can be cloned between
+    // AwakenChildren.Awake and Start. Restore the targets before the clone's
+    // own Awake samples them, or all dormant Garpedes launch on admission.
+    internal static void RestoreWakeTargets(Transform root, GameObject template) {
         var wakes = root.GetComponentsInChildren<AwakenChildren>(true);
         var copies = template.GetComponentsInChildren<AwakenChildren>(true);
         for (var i = 0; i < wakes.Length; i++) {
@@ -107,8 +114,6 @@ internal sealed class ArenaRetry {
                     targets[j].SetActive(false);
             }
         }
-        _sources.Add(new Source { Root = root, Parent = root.parent, Template = template.transform,
-            Originals = root.GetComponentsInChildren<Transform>(true), Wave = wave });
     }
 
     internal bool OwnsSource(Transform emitter) => _sources.Any(source =>

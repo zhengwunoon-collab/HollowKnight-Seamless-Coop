@@ -321,6 +321,10 @@ internal static partial class CampaignFiles {
         var server = new ServerSaveData {
             GlobalSaveData = SaveManager.Extract(true, data.playerData, data.sceneData)
         };
+        // At vanilla import only, this is the native predicate for the five
+        // Abyss_19 readers. A managed member's Journal is never proof of a win.
+        if (data.playerData.killedInfectedKnight)
+            server.GlobalSaveData[SaveDataMapping.Instance.PersistentBoolIndices[SaveDataMapping.VesselClear]] = [1];
         server.PlayerSaveData[owner] = SaveManager.Extract(false, data.playerData, data.sceneData);
         server.EnableFixedLoot();
         var record = new CampaignSave {
@@ -391,10 +395,71 @@ internal static partial class CampaignFiles {
             _committed = new CampaignHistory.Commit(text, document);
             _recovered = candidate != path;
             if (_recovered) Logger.Info($"Campaign {slot}: restored committed backup");
+            // Keep the unmodified original as the recovery point. No write to
+            // either snapshot until normal campaign publication.
+            if (!_recovered) RestoreInterruptedPickups(record, path);
             TryCheckpoint(path, text, _recovered ? CampaignHistory.Rescue : "");
             return record;
         }
         throw new InvalidDataException($"No complete record for campaign {slot}");
+    }
+
+    // Older clients could publish the removal on Get and disconnect before
+    // receiving the fragment. Do not scan history for a normal campaign.
+    private static void RestoreInterruptedPickups(CampaignSave record, string path) {
+        if (record.CampaignId == Guid.Empty) return;
+        try {
+            var pending = new List<(string Member, bool Mask, Dictionary<ushort, byte[]> Data)>();
+            foreach (var (member, saved) in record.Members.PlayerSaveData) {
+                if (member == record.CampaignOwner && record.PendingOwnerMatch != null) continue;
+                if (saved?.SceneData?.PersistentBoolData == null) continue;
+                var data = EncodeUtil.ConvertToServerSaveData(saved);
+                foreach (var mask in new[] { true, false }) {
+                    var (count, receipts) = MatchProgress.FragmentTally(data, mask);
+                    if (count >= 0 && receipts == count + 1) pending.Add((member, mask, data));
+                }
+            }
+            if (pending.Count == 0) return;
+            foreach (var candidate in CampaignHistory.Points(path).Where(file => file != path)) {
+                if (candidate.EndsWith(CampaignHistory.BeforeRestore + ".json", StringComparison.Ordinal)) break;
+                var old = Decode(CampaignHistory.Document(CampaignHistory.Contents(candidate), record.CampaignSlot));
+                if (old?.Members?.PlayerSaveData == null || old.CampaignId != record.CampaignId ||
+                    old.CampaignOwner != record.CampaignOwner || old.CopyFamily != record.CopyFamily) break;
+                for (var i = pending.Count - 1; i >= 0; i--) {
+                    var (member, mask, data) = pending[i];
+                    if (!old.Members.PlayerSaveData.TryGetValue(member, out var prior) ||
+                        prior?.SceneData?.PersistentBoolData == null || member == old.CampaignOwner && old.PendingOwnerMatch != null) {
+                        pending.RemoveAt(i);
+                        continue;
+                    }
+                    var previous = EncodeUtil.ConvertToServerSaveData(prior);
+                    if (MatchProgress.FragmentTally(previous, mask) == MatchProgress.FragmentTally(data, mask) &&
+                        MatchProgress.FragmentReceipts(mask).All(id =>
+                            ServerSaveData.IsSet(previous, id) == ServerSaveData.IsSet(data, id))) continue;
+                    pending.RemoveAt(i); // Only the nearest different state can establish the transition.
+                    var key = MatchProgress.InterruptedPickup(data, previous, mask);
+                    if (key == null) continue;
+                    var items = record.Members.PlayerSaveData[member].SceneData.PersistentBoolData;
+                    var item = items.SingleOrDefault(p => p.GetKey() == key);
+                    if (item == null || !item.Activated) continue;
+                    if (member == record.CampaignOwner) {
+                        var native = record.Native;
+                        var state = native.sceneData.persistentBoolItems.SingleOrDefault(p =>
+                            p.id == key.Id && p.sceneName == key.SceneName);
+                        if (state == null || !state.activated ||
+                            MatchProgress.InterruptedPickup(SaveManager.Extract(false, native.playerData, native.sceneData),
+                                previous, mask) != key) continue;
+                        state.activated = false;
+                    }
+                    item.Activated = false;
+                    Logger.Info($"Reopened interrupted {key.Id} in {key.SceneName}");
+                }
+                if (pending.Count == 0) break;
+            }
+        } catch (Exception e) {
+            // A damaged optional archive cannot disqualify the validated current save.
+            Logger.Warn($"Fragment history unavailable ({e.GetType().Name})");
+        }
     }
 
     // Like WorldStore.Backup, automatic history must not block ordinary play.

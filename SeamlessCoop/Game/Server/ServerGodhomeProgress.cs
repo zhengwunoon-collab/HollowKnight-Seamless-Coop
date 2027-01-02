@@ -10,6 +10,22 @@ using Hkmp.Util;
 namespace Hkmp.Game.Server;
 
 internal abstract partial class ServerManager {
+    // Ordinary victories piggyback on the reliable world change. Grimm's
+    // audience and trial wins only have member receipts, so those use that
+    // member's existing name list. Never forward another player's list.
+    private void CommitSharedStatue(string name, bool notify = false) {
+        if (name == null) return;
+        foreach (var member in CampaignMemberKeys()) {
+            if (!ServerSaveData.GrantStatue(member, name) || !notify) continue;
+            var index = SaveDataMapping.Instance.PlayerDataIndices[ServerSaveData.BossSceneList];
+            foreach (var peer in _playerData.Values)
+                if (!peer.PendingAdmission && peer.AuthKey == member)
+                    _netServer.GetUpdateManagerForClient(peer.Id)?.SetSaveUpdate(index,
+                        ServerSaveData.PlayerSaveData[member][index]);
+        }
+        if (OwnsLocalSaveCampaign) MemberSaveDue = true;
+    }
+
     // The native no-hit callback and the simulator's victory can arrive in
     // either order. Never carry a candidate into the next attempt or session.
     private sealed class NoHitResult {

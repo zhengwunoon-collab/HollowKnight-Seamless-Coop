@@ -19,7 +19,13 @@ internal enum Move : byte {
 [Flags]
 internal enum Condition : byte {
     Ready = 1, Touch = 2, Encounter = 4, Interrupted = 8, Overcharmed = 16,
-    Joni = 32, DeepFocus = 64
+    Joni = 32, DeepFocus = 64, TravelOnly = 128
+}
+
+// Failure details only. A legacy recipient still sees an invalid scene.
+internal enum MoveBlock : byte {
+    None, Loading, Disabled, Encounter, Watching, Control, Action, Landing, Flower, Duel, Restricted,
+    Hit1, Hit2, Hit3, PartnerBusy, PartnerBattle, PartnerHit, Expired
 }
 
 internal static class Combat {

@@ -7,6 +7,9 @@ namespace Hkmp.Networking.Client;
 /// Class that encapsulates the result of a failed connection.
 /// </summary>
 internal class ConnectionFailedResult {
+    internal bool PortInUse { get; init; }
+    internal bool Admission { get; init; }
+
     /// <summary>
     /// The reason that the connection failed.
     /// </summary>

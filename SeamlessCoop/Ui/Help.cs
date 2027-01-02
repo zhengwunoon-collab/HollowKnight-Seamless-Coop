@@ -42,6 +42,7 @@ internal sealed class Help {
             Encounter = SessionMenu.Spectator?.ActiveEncounter == true
         };
         if (sample.Connected) {
+            sample.Progress = Game.Client.Save.ProgressEvidence.Capture();
             var udp = net.UpdateManager;
             udp.TracePlay("report");
             // The hosting client's own acknowledgements and silence cover loopback.

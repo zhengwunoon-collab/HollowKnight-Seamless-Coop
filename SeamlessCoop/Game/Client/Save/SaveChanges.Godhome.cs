@@ -11,10 +11,21 @@ internal partial class SaveChanges {
     // party finishes. Refresh only its native readers on the committed edge,
     // after the existing presentation queue releases control.
     private void RecheckGodhome(Scene scene) {
+        var access = _storyChanges.Any(Server.Save.ServerSaveData.IsCampaignStatue);
         if (scene.name == "GG_Workshop" &&
-            SaveDataMapping.Instance.BossStatueCompletionVariables.Any(_storyChanges.Contains)) {
+            (access || SaveDataMapping.Instance.BossStatueCompletionVariables.Any(_storyChanges.Contains))) {
             foreach (var statue in UnityEngine.Object.FindObjectsByType<BossStatue>(FindObjectsSortMode.None)) {
                 if (statue.gameObject.scene != scene || statue.hasNoTiers) continue;
+                // Refresh just the enabled sets. Invoking BossStatue.Start a
+                // second time would subscribe a second light trigger.
+                if (statue.bossScene && _storyChanges.Contains(statue.bossScene.name) && statue.StatueState.isUnlocked) {
+                    foreach (var obj in statue.disableIfLocked) if (obj) obj.SetActive(true);
+                    foreach (var obj in statue.enableIfLocked) if (obj) obj.SetActive(false);
+                    if (statue.statueDisplay && !statue.UsingDreamVersion) statue.statueDisplay.SetActive(true);
+                }
+                if (statue.dreamBossScene && _storyChanges.Contains(statue.dreamBossScene.name) &&
+                    statue.DreamStatueState.isUnlocked)
+                    statue.GetComponentInChildren<IBossStatueToggle>()?.SetState(true);
                 if (_storyChanges.Contains(statue.statueStatePD)) {
                     var plaque = statue.HasDreamVersion ? statue.altPlaqueL : statue.regularPlaque;
                     if (plaque) plaque.SetDisplay(BossStatueTrophyPlaque.GetDisplayType(statue.StatueState));
@@ -26,9 +37,9 @@ internal partial class SaveChanges {
         var doors = SaveDataMapping.Instance.BossSequenceDoorCompletionVariables;
         var progress = doors.Any(_storyChanges.Contains);
         var blue = _storyChanges.Contains(nameof(PlayerData.blueRoomActivated));
-        if (!progress && !Array.Exists(SaveDataMapping.GodhomeUnlocks, _storyChanges.Contains)) return;
+        if (!progress && !access && !Array.Exists(SaveDataMapping.GodhomeUnlocks, _storyChanges.Contains)) return;
         var pd = PlayerData.instance;
-        if (progress) {
+        if (progress || access) {
             foreach (var icon in UnityEngine.Object.FindObjectsByType<GodfinderGateIconManager>(FindObjectsSortMode.None))
                 if (icon.isActiveAndEnabled) ReflectionHelper.CallMethod(icon, "OnEnable");
         }
@@ -66,9 +77,11 @@ internal partial class SaveChanges {
                     secret.gameObject.SetActive(true);
             }
             if (scene.name is not ("GG_Atrium" or "GG_Atrium_Roof")) continue;
-            if (progress) {
+            if (progress || access && scene.name == "GG_Atrium") {
                 foreach (var door in root.GetComponentsInChildren<BossSequenceDoor>()) {
-                    if (!_storyChanges.Contains(door.playerDataString)) continue;
+                    if (!_storyChanges.Contains(door.playerDataString) &&
+                        (!access || scene.name != "GG_Atrium" || door.CurrentCompletion.unlocked ||
+                         door.CurrentCompletion.canUnlock || !door.bossSequence || !door.bossSequence.IsUnlocked())) continue;
                     if (pd.GetVariableInternal<BossSequenceDoor.Completion>(door.playerDataString).unlocked)
                         ReflectionHelper.SetField(door, "doUnlockSequence", false);
                     ReflectionHelper.CallMethod(door, "Start");

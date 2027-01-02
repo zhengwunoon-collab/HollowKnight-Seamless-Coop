@@ -33,6 +33,7 @@ internal class EntityManager {
     /// </summary>
     private readonly Dictionary<ushort, Entity> _entities;
     internal readonly Dictionary<Object, Entity> HookOwners = new();
+    private readonly PooledTrail.Capture _trails;
     internal bool HasLiveActor(ushort id) => _entities.TryGetValue(id, out var entity) &&
         entity.Health != null && !entity.Health.IsTerminal;
 
@@ -69,6 +70,9 @@ internal class EntityManager {
     internal OrdinaryArena Arena { get; private set; }
     private readonly OrdinarySpawns _spawns = new();
     private readonly BenchSeating _benchSeating = new();
+    internal BenchSeating Seat => _benchSeating;
+    internal void NoteBlock(string action, MoveBlock reason) =>
+        _netClient.UpdateManager.TraceSession(action, room: LocalRoom, context: " reason=" + reason);
     private PartnerSpiderBench _spiderBench;
     internal PartnerStorySeat StorySeat { get; private set; }
     private bool _restBurst;
@@ -87,6 +91,7 @@ internal class EntityManager {
         Boss = new BossSpectator(netClient, players, () => LocalPeer, () => Arena, keybinds) { Party = Shades.Gifts };
         _targets = new OrdinaryTargets(this, players);
         _entities = new Dictionary<ushort, Entity>();
+        _trails = new PooledTrail.Capture(HookOwners);
         _receivedUpdates = new Queue<(BaseEntityUpdate, bool, bool)>();
     }
 
@@ -131,6 +136,7 @@ internal class EntityManager {
         On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float += OnAnimationPlayed;
         On.ObjectPool.Spawn_GameObject_Transform_Vector3_Quaternion += Boss.PoolSpawn;
         On.HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPoolOverTimeV2.OnUpdate += Boss.TrailUpdate;
+        IL.HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPoolOverTime.OnUpdate += _trails.AfterSpawn;
         On.HutongGames.PlayMaker.Actions.SendEventByName.OnEnter += OnArenaBroadcast;
         On.HutongGames.PlayMaker.Fsm.ProcessEvent += OnGateEvent;
         On.HutongGames.PlayMaker.Actions.Trigger2dEvent.DoTriggerEnter2D += OnNativeTrigger;
@@ -187,6 +193,7 @@ internal class EntityManager {
         On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float -= OnAnimationPlayed;
         On.ObjectPool.Spawn_GameObject_Transform_Vector3_Quaternion -= Boss.PoolSpawn;
         On.HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPoolOverTimeV2.OnUpdate -= Boss.TrailUpdate;
+        IL.HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPoolOverTime.OnUpdate -= _trails.AfterSpawn;
         On.HutongGames.PlayMaker.Actions.SendEventByName.OnEnter -= OnArenaBroadcast;
         On.HutongGames.PlayMaker.Fsm.ProcessEvent -= OnGateEvent;
         On.HutongGames.PlayMaker.Actions.Trigger2dEvent.DoTriggerEnter2D -= OnNativeTrigger;
@@ -699,7 +706,7 @@ internal class EntityManager {
         _nextWakeCheck = Time.unscaledTime + 0.25f;
         _targets.RefireWakeRegions();
         foreach (var player in Players) {
-            if (!player.IsInLocalScene || !player.PlayerContainer) continue;
+            if (!player.AliveInScene || !player.PlayerContainer) continue;
             if (!_activeRegion) {
                 var region = Object.FindObjectOfType<ActiveRegion>();
                 if (!region || !region.TryGetComponent(out _activeRegion)) return;
@@ -738,7 +745,7 @@ internal class EntityManager {
         var position = owner.transform.position;
         var cameraDepth = action.target.Value.transform.position.z;
         foreach (var player in Players) {
-            if (!player.IsInLocalScene || !player.PlayerContainer) continue;
+            if (!player.AliveInScene || !player.PlayerContainer) continue;
             var center = player.PlayerContainer.transform.position;
             center.z = cameraDepth;
             action.storeResult.Value = Mathf.Min(action.storeResult.Value, Vector3.Distance(position, center));
@@ -957,7 +964,7 @@ internal class EntityManager {
             if (!alreadyInSceneUpdate) Boss.FollowLanding(entityUpdate);
             return true;
         }
-        if (entityUpdate.UpdateTypes.Contains(EntityUpdateType.Position)) {
+        if (entity.Positions.Accept(entityUpdate)) {
             entity.UpdatePosition(entityUpdate.Position);
         }
 

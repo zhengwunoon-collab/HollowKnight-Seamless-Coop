@@ -62,7 +62,7 @@ internal sealed class KnightContacts {
 
     // IsDreamReturning searches the global PlayMaker list. Read the same
     // variable on the actual hero with FSMUtility's pooled local lookup.
-    private static bool DreamReturning(HeroController hero) {
+    internal static bool DreamReturning(HeroController hero) {
         var dream = FSMUtility.LocateFSM(hero.gameObject, "Dream Return");
         return dream && dream.FsmVariables.FindFsmBool("Dream Returning")?.Value == true;
     }

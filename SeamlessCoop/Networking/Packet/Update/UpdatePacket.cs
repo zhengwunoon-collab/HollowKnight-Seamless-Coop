@@ -102,6 +102,12 @@ internal abstract class UpdatePacket<TPacketId> : BasePacket<TPacketId> where TP
                 } else if (data is PacketDataCollection<PlayerUpdate> players) {
                     foreach (var item in players.DataInstances)
                         if (item is not PlayerUpdate update || !Pose(update)) return false;
+                } else if (data is PacketDataCollection<EntityUpdate> entities) {
+                    // Both update managers already replace a position only within
+                    // the same visit, lease, incarnation and entity. Never defer
+                    // animations, state changes, or any accepted Steam fragment.
+                    foreach (var item in entities.DataInstances)
+                        if (item is not EntityUpdate motion || !motion.OnlyPosition) return false;
                 } else return false;
             }
             return true;

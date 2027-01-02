@@ -133,6 +133,7 @@ internal sealed partial class PlayableHero {
                 RestoreCocoon(room);
             }
             _loaded = id;
+            ProtectMovement();
             _refreshProgress = true;
         } catch (Exception e) when (e is not OutOfMemoryException) {
             // Never replace a failed restore with the fresh actor's defaults.
@@ -238,6 +239,7 @@ internal sealed partial class PlayableHero {
         Current._forwarded = type.Assembly.GetType("HornetInHallownest.Modules.HitBridgeModule")?
             .GetField("ForwardedHit", flags);
         Current.BindStatus(type.Assembly);
+        Current.BindControls(type.Assembly);
         var save = type.GetMethod("OnSaveLocal", Type.EmptyTypes);
         if (save != null && save.ReturnType.FullName == "HornetInHallownest.Save.HornetSaveData") {
             Current._loadLocal = type.GetMethod("OnLoadLocal", new[] { save.ReturnType });
@@ -256,8 +258,11 @@ internal sealed partial class PlayableHero {
     }
 
     internal static void Clear() {
+        Current?._toolsWithoutL?.AddBinding(new InControl.KeyBindingSource(InControl.Key.L));
         Current?._tickHook?.Dispose();
         Current?._switchHook?.Dispose();
+        Current?._inputHook?.Dispose();
+        Current?._hurtHook?.Dispose();
         Current?._effects?.Dispose();
         Current = null;
     }

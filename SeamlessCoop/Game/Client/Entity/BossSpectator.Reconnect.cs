@@ -111,10 +111,10 @@ internal sealed partial class BossSpectator {
             hero.SetHazardRespawn(hero.transform.position, hero.cState.facingRight);
             gm.cameraCtrl.PositionToHero(true);
         }
-        // A Godhome resume enters through the foyer instead of Respawn.
-        // Clear ContinueFromSave's Start Fade even if the run already ended.
-        if (gm.sceneName == _continueScene && (_continueGate == "dreamGate" || _continueField != null))
-            gm.FadeSceneIn();
+        // All ContinueEncounter entries skip Respawn, including door_dreamReturn
+        // after a dream ended while away. Clear ContinueFromSave's Start Fade
+        // only once the requested scene has actually finished entering.
+        if (gm.sceneName == _continueScene) gm.FadeSceneIn();
         _continueScene = _continueGate = _continueField = null;
     }
 

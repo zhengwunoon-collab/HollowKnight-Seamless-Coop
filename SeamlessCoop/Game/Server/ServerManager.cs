@@ -412,6 +412,7 @@ internal abstract partial class ServerManager : IServerManager {
     protected string LegacyGuestNotice { get; set; }
     // A UDP kick can be lost. Block only automatic return in this live session.
     private readonly HashSet<string> _removedGuests = new();
+    internal int ListeningPort { get; private set; }
     internal string GameCode => _netServer.IsStarted ? _gameCode : null;
     internal bool SteamOnly => _netServer.SteamOnly;
 
@@ -450,6 +451,7 @@ internal abstract partial class ServerManager : IServerManager {
         // Start server again with given port
         _gameCode = SteamOnly ? null : RoomCode.Generate();
         _netServer.Start(port);
+        ListeningPort = port;
     }
 
     /// <summary>
@@ -600,6 +602,13 @@ internal abstract partial class ServerManager : IServerManager {
         ServerSaveData.GlobalSaveData.TryGetValue(BossClearIndex(scene), out var clear) &&
         (BossRoster.Warrior(scene) ? clear.Length == sizeof(int) && BitConverter.ToInt32(clear, 0) > 0 :
             clear is [1]);
+
+    // A retained roster may still be needed for settlement after the gates open.
+    // Only a durable world clear authorizes travel in a gated campaign room.
+    private bool TravelClear(string scene) => OrdinaryArenaScenes.HasLocalBattleGates(scene)
+        ? SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(SaveDataMapping.WaveKey(scene), out var index) &&
+          ServerSaveData.IsSet(ServerSaveData.GlobalSaveData, index)
+        : CampaignBossCleared(scene);
 
     private void OnArenaParticipation(ushort id, ArenaParticipation presence) {
         if (!_playerData.TryGetValue(id, out var player) || presence.Room.Visit != player.Room.Visit ||
@@ -810,7 +819,15 @@ internal abstract partial class ServerManager : IServerManager {
             } else if (scene == BossRoster.Tent && progress.Activated && progress.Remaining == 0 &&
                        progress.State == BossRoster.GuardianEnd && previous is { Activated: false, Members.Length: > 0 } &&
                        _arenaLives.TryGetValue(scene, out var audience)) {
+                CommitSharedStatue("Grimm Boss Scene", notify: true);
                 RecordGrimmAudience(audience);
+            } else if (scene is "Room_Colosseum_Silver" or "Room_Colosseum_Gold" &&
+                       progress is { Activated: true, Remaining: 0, State: "End" } &&
+                       previous is { Activated: false, Members.Length: > 0 } &&
+                       _arenaLives.TryGetValue(scene, out var trial) && !trial.Failed) {
+                CommitSharedStatue(scene == "Room_Colosseum_Silver" ? "Oblobbles Boss Scene" :
+                    "God Tamer Boss Scene", notify: true);
+                OnWorldChanged();
             } else if (progress.Activated && progress.Remaining == 0 && BossRoster.Warrior(scene)) {
                 CommitWarriorDefeat(BossClearIndex(scene));
             } else if (progress.Activated && progress.Remaining == 0 && !BossRoster.Repeatable(scene) &&
@@ -826,11 +843,10 @@ internal abstract partial class ServerManager : IServerManager {
     }
 
     private void CommitOrdinaryArenaProgress(string scene, ServerPlayerData player, EncounterProgress progress) {
-        var key = scene == "Ruins1_31b" ? SaveDataMapping.SanctumClear :
-            new PersistentItemKey { SceneName = scene, Id = OrdinaryArenaScenes.Controller(scene) };
+        var key = SaveDataMapping.WaveKey(scene);
         if (SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(key, out var index)) {
             _leasedArenaClears.Add(key);
-            if (progress.Activated && progress.Remaining == 0 && CommitEncounterClear(index)) {
+            if (progress.Activated && progress.Remaining == 0 && CommitEncounterClear(index, true)) {
                 Logger.Info($"[Arena] cleared scene={scene} index={index} lease={player.Room.Lease} revision={progress.Revision}");
             }
         }
@@ -859,10 +875,7 @@ internal abstract partial class ServerManager : IServerManager {
         if (field == "zoteRescuedBuzzer" && value is [1]) {
             if (!Visited("Fungus1_20_v02")) return;
             changed = !wasDead && position == 0 && TryCommitWorldFlag(saved);
-            if (changed) {
-                var statue = ServerSaveData.StatueFor(field);
-                foreach (var member in CampaignMemberKeys()) ServerSaveData.GrantStatue(member, statue);
-            }
+            if (changed) CommitSharedStatue(ServerSaveData.StatueFor(saved, value));
         } else if (field == "zoteDeathPos" && value.Length == sizeof(int)) {
             var requested = BitConverter.ToInt32(value, 0);
             if (requested == 1) {
@@ -911,9 +924,10 @@ internal abstract partial class ServerManager : IServerManager {
         void CommitReader(ushort reader) {
             if (TryCommitWorldFlag(reader)) BroadcastWorldFlag(reader);
         }
-        if (grantStatue && ServerSaveData.StatueFor(index) is { } statue) {
-            foreach (var member in CampaignMemberKeys()) ServerSaveData.GrantStatue(member, statue);
-        }
+        if (grantStatue) CommitSharedStatue(ServerSaveData.StatueFor(index, [1]));
+        // OnWorldChanged persists console worlds only. Checkpoint the whole
+        // hosted win before a subsequent personal-only transaction or reload.
+        if (OwnsLocalSaveCampaign) MemberSaveDue = true;
         PublishWorldFlag(index);
         return true;
     }
@@ -1596,7 +1610,7 @@ internal abstract partial class ServerManager : IServerManager {
             _entityData[serverEntityKey] = entityData;
         }
 
-        if (entityUpdate.UpdateTypes.Contains(EntityUpdateType.Position)) {
+        if (entityData.Positions.Accept(entityUpdate)) {
             SendDataInSameScene(
                 id,
                 playerData.CurrentScene,
@@ -1725,6 +1739,9 @@ internal abstract partial class ServerManager : IServerManager {
                     EntityComponentType.Velocity or EntityComponentType.GravityScale or EntityComponentType.Collider or
                     EntityComponentType.ChildrenActivation or EntityComponentType.HazardRespawn);
             }
+            entityUpdate.GenericData.RemoveAll(data => data.Type == EntityComponentType.PooledTrail &&
+                (!playerData.IsSceneHost || playerData.CurrentScene is not (BossRoster.Nightmare or "GG_Grimm_Nightmare") ||
+                    !data.ValidPooledTrail(playerData.Room.Lease)));
             entityUpdate.GenericData.RemoveAll(data => data.Type == EntityComponentType.DetachedFlight &&
                 (!playerData.IsSceneHost || !BossRoster.HornetFight(playerData.CurrentScene) ||
                     !data.AcceptDetachedFlight(playerData.Room.Lease, false, ref entityData.DetachedFlightStamp)));
@@ -1816,8 +1833,9 @@ internal abstract partial class ServerManager : IServerManager {
             }
 
             foreach (var updateData in entityUpdate.GenericData) {
-                // A native strike is a request to the current room authority, never a snapshot.
-                if (updateData.Type > EntityComponentType.Death && updateData.Type != EntityComponentType.NativeStrike) {
+                // Neither contact requests nor emitted hazards may replay on late entry or promotion.
+                if (updateData.Type > EntityComponentType.Death &&
+                    updateData.Type is not (EntityComponentType.NativeStrike or EntityComponentType.PooledTrail)) {
                     ReplaceExistingDataWithSameType(updateData.Type, updateData.Packet);
                 }
             }
@@ -1921,6 +1939,16 @@ internal abstract partial class ServerManager : IServerManager {
         var username = playerData.Username;
         _arenaLives.TryGetValue(sceneName, out var lives);
         if (FullSynchronisation) LeaveChallenge(playerData, sceneName, lives, disconnected);
+
+        // A Knight dying never revokes an existing lease. When the simulator
+        // actually leaves mid-attempt, choose a surviving visit, not whichever
+        // spectator happened to be enumerated first. On a wipe the ordinary
+        // empty-room or retry bootstrap below still owns the next generation.
+        if (leavingHost && lives is { Living: > 0 }) {
+            successor ??= _playerData.Values.FirstOrDefault(p => p.Id != id &&
+                p.CurrentScene == sceneName && !p.PendingAdmission &&
+                lives.Entered(p.Id, p.Room.Visit) && !lives.Dead(p.Id, p.Room.Visit));
+        }
 
         // Keep track of whether the scene that the player has left is now empty
         var isSceneNowEmpty = true;
@@ -3148,6 +3176,8 @@ internal abstract partial class ServerManager : IServerManager {
             MatchProgress.NeedsCheckpoint(pdVarName, packet.Value, destination, packet.SaveDataIndex))
             MemberSaveDue = true;
         destination[packet.SaveDataIndex] = packet.Value;
+        if (!playerSpecific && pdVarName != null)
+            CommitSharedStatue(ServerSaveData.StatueFor(packet.SaveDataIndex, packet.Value));
         if (cloak) _netServer.GetUpdateManagerForClient(id)?.TraceSession(
             playerData.CurrentScene != "Abyss_10" ? "cloak-elsewhere" :
             playerData.IsSceneHost ? "cloak-owner" : "cloak-peer", id, playerData.Room);

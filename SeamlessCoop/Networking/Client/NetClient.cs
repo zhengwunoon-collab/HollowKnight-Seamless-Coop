@@ -287,6 +287,8 @@ internal class NetClient : INetClient {
             }
 
             UpdateManager.OnReceivePacket<ClientUpdatePacket, ClientUpdatePacketId>(clientUpdatePacket);
+            // Count accepted updates, not 1200-byte pieces of one update.
+            UpdateManager.Timing?.Delivery.Delivered();
             clientUpdatePacket.StampRoster(UpdateManager.ReceivedThrough);
 
             // First check for slice or slice ack data and handle it separately by passing it onto either the chunk 
@@ -371,6 +373,7 @@ internal class NetClient : INetClient {
     /// Callback method for when the client connection fails.
     /// </summary>
     private void OnConnectTimedOut() => HandleConnectFailed(new ConnectionFailedResult {
+        Admission = true,
         Reason = ConnectionFailedReason.TimedOut
     }, heartbeat: true);
 

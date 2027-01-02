@@ -13,6 +13,8 @@ using UnityEngine.UI;
 
 namespace Hkmp.Ui;
 
+internal enum ConnectPage { Steam, Direct, Host, Join, Manual, Help }
+
 /// <summary>
 /// Class for creating and managing the connect interface.
 /// </summary>
@@ -90,7 +92,11 @@ internal class ConnectInterface {
     /// </summary>
     public event Action<string, int> StartHostButtonPressed;
     internal event Action<string, int, bool> SteamButtonPressed;
-    private ComponentGroup _direct;
+    private ComponentGroup _direct, _identity, _hosting, _joining, _help;
+    private PortInputComponent _listenPort;
+    private ConnectPage _page;
+    private TextComponent _destination;
+    private readonly Dictionary<ConnectPage, List<Selectable>> _controls = new();
     internal Action Back;
     internal bool Connecting { get; private set; }
     private TextComponent _douyin, _xiaohongshu;
@@ -103,10 +109,17 @@ internal class ConnectInterface {
 
     // One nickname is shared by the Steam and IP screens. Wire it only to
     // the active screen so an invisible field never captures navigation.
-    internal void ShowDirect(bool direct) {
-        _direct.SetActive(direct);
+    internal void ShowDirect(ConnectPage page) {
+        if (page is not (ConnectPage.Join or ConnectPage.Manual)) _codeInput.SetInput("");
+        _page = page;
+        _identity.SetActive(page is not (ConnectPage.Direct or ConnectPage.Help));
+        _hosting.SetActive(page == ConnectPage.Host);
+        _joining.SetActive(page == ConnectPage.Join);
+        _direct.SetActive(page == ConnectPage.Manual);
+        _help.SetActive(page == ConnectPage.Help);
         _feedbackText.SetActive(false);
-        var controls = direct ? _ipControls : _steamControls;
+        ShowDestination();
+        var controls = _controls[page];
         for (var i = 0; i < controls.Count; i++) {
             controls[i].navigation = new Navigation {
                 mode = Navigation.Mode.Explicit,
@@ -116,17 +129,43 @@ internal class ConnectInterface {
         }
     }
 
-    private readonly List<Selectable> _ipControls = new(), _steamControls = new();
-    internal List<Selectable> Controls(bool direct) {
-        var list = direct ? _ipControls : _steamControls;
-        list.Clear();
-        list.Add(_usernameInput.Field);
-        if (direct) {
+    internal List<Selectable> Controls(ConnectPage page) {
+        var list = _controls[page] = new();
+        if (page is not (ConnectPage.Direct or ConnectPage.Help)) list.Add(_usernameInput.Field);
+        if (page == ConnectPage.Host) list.Add(_listenPort.Field);
+        if (page == ConnectPage.Manual) {
             list.Add(_addressInput.Field);
             list.Add(_portInput.Field);
             list.Add(_codeInput.Field);
         }
         return list;
+    }
+
+    private void ShowDestination() {
+        var address = _addressInput.GetInput();
+        var valid = DirectInvitation.ValidHost(address);
+        _destination.SetText(valid && _codeInput.GetInput().Length > 0
+            ? address + ":" + _portInput.GetInput() : UiManager.Label("ipHint"));
+    }
+
+    internal void PasteInvitation() {
+        string input;
+        try { input = GUIUtility.systemCopyBuffer; }
+        catch (UnityException) { input = null; }
+        ReadInvitation(input);
+    }
+
+    private void ReadInvitation(string input) {
+        _feedbackText.SetActive(false);
+        if (DirectInvitation.Parse(input, out var host, out var port, out var code)) {
+            _addressInput.SetInput(host);
+            _portInput.SetInput(port.ToString());
+            _codeInput.SetInput(code);
+        } else {
+            _codeInput.SetInput("");
+            SetFeedbackText(ErrorColor, UiManager.Label("badInvitation"));
+        }
+        ShowDestination();
     }
 
     internal void Recent() => RecentPressed?.Invoke();
@@ -206,11 +245,11 @@ internal class ConnectInterface {
                 break;
             case ConnectionFailedReason.SocketException:
             case ConnectionFailedReason.IOException:
-                SetFeedbackText(ErrorColor, UiManager.Label("networkError"));
+                SetFeedbackText(ErrorColor, UiManager.Label(result.PortInUse ? "portBusy" : "networkError"));
                 break;
             case ConnectionFailedReason.TimedOut:
                 Logging.Logger.Info("[Support] timed-out");
-                SetFeedbackText(ErrorColor, UiManager.Label("loginTimeout"));
+                SetFeedbackText(ErrorColor, UiManager.Label(result.Admission ? "ipAdmission" : "loginTimeout"));
                 break;
             case ConnectionFailedReason.Other:
                 var message = ((ConnectionFailedMessageResult) result).Message;
@@ -235,25 +274,46 @@ internal class ConnectInterface {
         // Label and field proportions adapted from HKMultiplayerMOD
         // GameStyledMenu.AddInput (a0dfef8, MIT, Yesid Robayo).
         _direct = new ComponentGroup(false, _connectGroup);
+        _identity = new ComponentGroup(true, _connectGroup);
+        _hosting = new ComponentGroup(false, _connectGroup);
+        _joining = new ComponentGroup(false, _connectGroup);
+        _help = new ComponentGroup(false, _connectGroup);
+        TextComponent Hint(ComponentGroup group, float y, string key) {
+            var text = new TextComponent(group, new Vector2(960f, y), new Vector2(1370f, 76f),
+                UiManager.Label(key), 30, alignment: TextAnchor.MiddleCenter);
+            text.IgnorePointer();
+            return text;
+        }
+        Hint(_hosting, 570, "ipGenerated");
+        _destination = Hint(_joining, 630, "ipHint");
+        _destination.UsePlainText();
+        _destination.FitAddress();
+        Hint(_help, 746, "ipLan");
+        Hint(_help, 618, "ipVirtual");
+        Hint(_help, 490, "ipPublic");
+        Hint(_help, 362, "ipTunnel");
+        Hint(_help, 234, "ipReach");
         Vector2 Row(ComponentGroup group, string key, int index) {
             var y = 742f - 72f * index;
             new TextComponent(group, new Vector2(606f, y), new Vector2(436f, 58f),
                 UiManager.Label(key), 30, alignment: TextAnchor.MiddleRight);
             return new Vector2(1132f, y);
         }
-        _usernameInput = new InputComponent(_connectGroup, Row(_connectGroup, "username", 0),
+        _usernameInput = new InputComponent(_identity, Row(_identity, "username", 0),
             _modSettings.Username, "", characterLimit: ServerManager.UsernameMaxLength,
             onValidateInput: (_, _, ch) => char.IsLetterOrDigit(ch) ? ch : '\0');
+        _listenPort = new PortInputComponent(_hosting, Row(_hosting, "portInput", 1),
+            DirectInvitation.DefaultPort, "");
         _addressInput = new IpInputComponent(_direct, Row(_direct, "ipInput", 1),
             _modSettings.ConnectAddress, "");
-        _portInput = new PortInputComponent(_direct, Row(_direct, "portInput", 2),
+        _portInput = new PortInputComponent(_direct, Row(_direct, "ipRemotePort", 2),
             _modSettings.ConnectPort == -1 ? "" : _modSettings.ConnectPort.ToString(), "");
         _codeInput = new InputComponent(_direct, Row(_direct, "gameCode", 3), "", "", 24);
         _codeInput.MaskInput();
 
         // The native menu handles the action buttons and their sound/cursors.
         // Keep the text fields on the same explicit navigation chain.
-        foreach (var field in new InputComponent[] { _usernameInput, _addressInput, _portInput, _codeInput }) {
+        foreach (var field in new InputComponent[] { _usernameInput, _listenPort, _addressInput, _portInput, _codeInput }) {
             field.StyleMenuField();
             field.Cancel = () => Back?.Invoke();
         }
@@ -284,8 +344,9 @@ internal class ConnectInterface {
     }
 
     private bool ValidatePort(out int port) {
-        if (int.TryParse(_portInput.GetInput(), out port) && port is >= 1 and <= 65535) return true;
-        _portInput.Field.Select();
+        var input = _page == ConnectPage.Host ? _listenPort : _portInput;
+        if (DirectInvitation.ValidPort(input.GetInput(), out port)) return true;
+        if (_page != ConnectPage.Join) input.Field.Select();
         SetFeedbackText(ErrorColor, UiManager.Label("noPort"));
         return false;
     }
@@ -302,11 +363,13 @@ internal class ConnectInterface {
     internal void OnConnectButtonPressed() {
         var address = _addressInput.GetInput();
 
-        if (address.Length == 0) {
-            // Let the user know that the address is empty
+        if (_page == ConnectPage.Join && !RoomCode.IsValid(RoomCode.Normalize(_codeInput.GetInput()))) {
+            SetFeedbackText(ErrorColor, UiManager.Label("badInvitation"));
+            return;
+        }
+        if (!DirectInvitation.ValidHost(address)) {
             _addressInput.Field.Select();
-            SetFeedbackText(ErrorColor, UiManager.Label("noAddress"));
-
+            SetFeedbackText(ErrorColor, UiManager.Label(address.Length == 0 ? "noAddress" : "badAddress"));
             return;
         }
 
@@ -325,6 +388,7 @@ internal class ConnectInterface {
         _pendingPort = port;
         _modSettings.Username = username;
 
+        _destination.SetText(UiManager.Label("ipHint"));
         BeginConnect();
         ConnectButtonPressed?.Invoke(address, port, username);
     }

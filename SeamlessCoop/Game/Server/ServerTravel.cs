@@ -17,15 +17,35 @@ internal abstract partial class ServerManager {
         internal uint Last, Pending, Check, Visit;
         internal ServerPlayerData Target;
         internal long Deadline;
+        internal float X, Y;
         internal bool Joined;
     }
 
-    private bool TravelReady(ServerPlayerData peer) =>
-        !peer.PendingAdmission && peer.MatchOffered && peer.Room.Visit != 0 &&
-        OrdinaryArenaScenes.TravelRoom(peer.CurrentScene) &&
-        !_arenaLives.ContainsKey(peer.CurrentScene) &&
-        _bouts.TryGetValue(peer.CurrentScene, out var room) &&
-        room.TravelReady(peer.Id, peer.Gifts.Login, peer.Room.Visit);
+    private MoveBlock TravelCheck(ServerPlayerData peer) {
+        var scene = peer.CurrentScene;
+        if (peer.PendingAdmission || !peer.MatchOffered || peer.Room.Visit == 0 ||
+            !_bouts.TryGetValue(scene, out var room)) return MoveBlock.Loading;
+        if (!OrdinaryArenaScenes.Exploration(scene)) return MoveBlock.Restricted;
+        var gated = !OrdinaryArenaScenes.TravelRoom(scene);
+        var cleared = gated && TravelClear(scene);
+        if (_arenaLives.ContainsKey(scene) && (!cleared ||
+            _encounters.TryGetValue(scene, out var run) && !run.Activated)) return MoveBlock.Encounter;
+        var check = room.TravelBlock(peer.Id, peer.Gifts.Login, peer.Room.Visit, cleared);
+        return check != MoveBlock.None ? check : gated && !cleared ? MoveBlock.Restricted : MoveBlock.None;
+    }
+
+    // The peer chooses a support point below their current body, never a
+    // room. Bound it to a real sample at dispatch OR reply, not an open
+    // swept rectangle between two samples (e.g. a teleport).
+    private static bool Near(float x, float y, float px, float py) =>
+        System.Math.Abs(px - x) <= 2.25f && py - y is >= -1.5f and <= 5.5f;
+
+    private static MoveBlock RemoteBlock(MoveBlock reason) => reason switch {
+        MoveBlock.Encounter or MoveBlock.Duel => MoveBlock.PartnerBattle,
+        MoveBlock.Hit1 or MoveBlock.Hit2 or MoveBlock.Hit3 => MoveBlock.PartnerHit,
+        MoveBlock.Loading or MoveBlock.Restricted or MoveBlock.Landing => reason,
+        _ => MoveBlock.PartnerBusy
+    };
 
     private void OnTravel(byte addon, ServerPlayerData peer, bool owner, Observation packet, long now) {
         if (!Combat.Open(packet, peer.Gifts.Login, peer.Room.Visit, out var reader, out var op, out var key)) return;
@@ -63,12 +83,19 @@ internal abstract partial class ServerManager {
                 var id = reader.ReadUInt16();
                 if (!AllowPartnerTravel || key != _travelRevision || id == peer.Id ||
                     !_playerData.TryGetValue(id, out var target) || target.Room.Visit != reader.ReadUInt32() ||
-                    !_travel.TryGetValue(target, out var other) || !other.Joined ||
-                    !TravelReady(peer) || !TravelReady(target)) {
-                    Deliver(peer, packet.Sequence);
+                    !_travel.TryGetValue(target, out var other) || !other.Joined) {
+                    Deliver(peer, packet.Sequence, x: (byte)(AllowPartnerTravel ? MoveBlock.Loading : MoveBlock.Disabled));
+                    return;
+                }
+                var local = TravelCheck(peer);
+                var remote = TravelCheck(target);
+                if (local != MoveBlock.None || remote != MoveBlock.None) {
+                    Deliver(peer, packet.Sequence, x: (byte)(local != MoveBlock.None ? local : RemoteBlock(remote)));
                     return;
                 }
                 trip.Target = target;
+                trip.X = target.Position.X;
+                trip.Y = target.Position.Y;
                 trip.Visit = target.Room.Visit;
                 trip.Pending = packet.Sequence;
                 trip.Check = ++_combatSerial;
@@ -82,12 +109,21 @@ internal abstract partial class ServerManager {
             pending.Target = null;
             var x = reader.ReadSingle();
             var y = reader.ReadSingle();
-            // Only a verified peer can report ground. The room is never supplied by a client.
-            if (AllowPartnerTravel && now <= pending.Deadline && TravelReady(requester) && TravelReady(peer) &&
-                System.Math.Abs(peer.Position.X - x) <= .35f && System.Math.Abs(peer.Position.Y - y) <= .5f &&
-                EncodeUtil.TryGetStringIndex(peer.CurrentScene, out var scene))
-                Deliver(requester, pending.Pending, scene, x, y);
-            else Deliver(requester, pending.Pending);
+            var reason = !AllowPartnerTravel ? MoveBlock.Disabled :
+                now > pending.Deadline ? MoveBlock.Expired : TravelCheck(requester);
+            if (reason == MoveBlock.None) {
+                var remote = TravelCheck(peer);
+                if (remote != MoveBlock.None) reason = RemoteBlock(remote);
+                else if (x == float.MaxValue && y is > 0 and <= (byte)MoveBlock.Expired)
+                    reason = RemoteBlock((MoveBlock)(byte)y);
+                else if (System.Math.Abs(x) < 2048 && System.Math.Abs(y) < 2048 &&
+                    (Near(x, y, peer.Position.X, peer.Position.Y) || Near(x, y, pending.X, pending.Y)) &&
+                    EncodeUtil.TryGetStringIndex(peer.CurrentScene, out var scene)) {
+                    Deliver(requester, pending.Pending, scene, x, y);
+                    return;
+                } else reason = MoveBlock.Landing;
+            }
+            Deliver(requester, pending.Pending, x: (byte)reason);
         }
     }
 }

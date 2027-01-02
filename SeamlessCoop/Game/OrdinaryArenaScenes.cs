@@ -16,11 +16,13 @@ internal static class OrdinaryArenaScenes {
 
     // The ordinary exploration families in the local scene index plus Dirtmouth.
     // A map label alone never authorizes a dream, arena, cutscene or interior.
-    internal static bool TravelRoom(string scene) {
+    internal static bool TravelRoom(string scene) => Exploration(scene) && !HasLocalBattleGates(scene) &&
+        !Networking.Packet.Data.BossRoster.SupportsAdmission(scene);
+
+    internal static bool Exploration(string scene) {
         if (scene == "Town") return true;
-        if (string.IsNullOrEmpty(scene) || HasLocalBattleGates(scene) ||
-            Networking.Packet.Data.BossRoster.SupportsAdmission(scene) ||
-            scene.EndsWith("_boss", System.StringComparison.Ordinal)) return false;
+        if (string.IsNullOrEmpty(scene) || scene.EndsWith("_boss", System.StringComparison.Ordinal) &&
+            !Networking.Packet.Data.BossRoster.SupportsAdmission(scene)) return false;
         var split = scene.IndexOf('_');
         return split > 0 && scene.Substring(0, split) is "Crossroads" or "Fungus1" or "Fungus2" or "Fungus3" or
             "Ruins" or "Ruins1" or "Ruins2" or "Waterways" or "Mines" or "RestingGrounds" or "Deepnest" or
